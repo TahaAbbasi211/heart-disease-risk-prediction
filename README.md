@@ -17,7 +17,7 @@ In **v2**:
   - `non_invasive_11`: 11 non-invasive / standard-workup features (`5` numeric + `6` categorical, `21` encoded features, `C = 0.1`, excluding `ca` and `thal`).
   - Under `mode="auto"`, whenever `ca` or `thal` is missing (`None`), `heart_risk` automatically routes to `non_invasive_11` instead of silently imputing healthy defaults—raising held-out test positive recall under missing invasive tests from `0.5714` (naive mode-imputed `full_13`) to `0.8571` (`non_invasive_11`).
 - **Zero-ML Streamlit runtime:** `app.py` uses only `streamlit` and `heart_risk/` (standard library + `model.json` v2), with exact additive per-feature `Δz` explainability and bilingual EN / فارسی support.
-- **Android app note:** `android_app/` currently runs `model.json` v1 and will be upgraded to **V2.0.0** (dual-mode `model.json` v2 + explainability + presets) in Phase 2.
+- **Android app note:** `android_app/` runs `model.json` v2 (dual-mode + explainability + presets) as BioVanta Heart V2.0.0 — see `android_app/README.md`.
 
 ---
 
