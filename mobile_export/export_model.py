@@ -24,7 +24,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import sklearn
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
     brier_score_loss,
@@ -50,43 +49,27 @@ from common import (  # noqa: E402
     CAT_COLS_FULL,
     CAT_COLS_NON_INVASIVE,
     NUM_COLS,
-    build_preprocess,
     load_split,
 )
 from heart_risk.presets import CLINICAL_PRESETS  # noqa: E402
+from scripts.ml_common import (  # noqa: E402
+    C_GRID,
+    N_ECE_BINS,
+    RANDOM_STATE,
+    build_provenance_record,
+    compute_ece,
+    extract_mode_spec,
+    make_logreg_pipeline,
+    verify_provenance_match,
+)
 
 OUT_DIR = Path(__file__).resolve().parent
 DATA = ROOT / "data" / "heart.csv"
 EVAL_METRICS_JSON = ROOT / "docs" / "evaluation_metrics.json"
-C_GRID = [0.01, 0.1, 1.0, 10.0]
-
-
-def make_pipeline(cat_cols: list[str], c: float) -> Pipeline:
-    return Pipeline(
-        [
-            ("prep", build_preprocess(cat_cols)),
-            ("model", LogisticRegression(max_iter=1000, C=c)),
-        ]
-    )
-
-
-def compute_ece(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 10) -> float:
-    y_true_arr = np.asarray(y_true, dtype=float)
-    y_prob_arr = np.asarray(y_prob, dtype=float)
-    edges = np.linspace(0.0, 1.0, n_bins + 1)
-    n_total = len(y_true_arr)
-    ece = 0.0
-    for i in range(n_bins):
-        lo, hi = float(edges[i]), float(edges[i + 1])
-        mask = (y_prob_arr >= lo) & (y_prob_arr <= hi) if i == 0 else (y_prob_arr > lo) & (y_prob_arr <= hi)
-        count = int(mask.sum())
-        if count > 0:
-            ece += (count / n_total) * abs(float(y_true_arr[mask].mean()) - float(y_prob_arr[mask].mean()))
-    return float(ece)
 
 
 def repeated_10x5_summary(cat_cols: list[str], c: float, X_all: pd.DataFrame, y_all: pd.Series) -> dict[str, Any]:
-    rskf = RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)
+    rskf = RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=RANDOM_STATE)
     buckets: dict[str, list[float]] = {
         "roc_auc": [],
         "pr_auc": [],
@@ -95,17 +78,23 @@ def repeated_10x5_summary(cat_cols: list[str], c: float, X_all: pd.DataFrame, y_
         "log_loss": [],
     }
     for tr_idx, va_idx in rskf.split(X_all, y_all):
-        pipe = make_pipeline(cat_cols, c)
+        pipe = make_logreg_pipeline(cat_cols, c)
         pipe.fit(X_all.iloc[tr_idx], y_all.iloc[tr_idx])
         p_va = pipe.predict_proba(X_all.iloc[va_idx])[:, 1]
         y_va = y_all.iloc[va_idx].to_numpy()
         buckets["roc_auc"].append(float(roc_auc_score(y_va, p_va)))
         buckets["pr_auc"].append(float(average_precision_score(y_va, p_va)))
         buckets["brier"].append(float(brier_score_loss(y_va, p_va)))
-        buckets["ece_10bin"].append(compute_ece(y_va, p_va, n_bins=10))
+        buckets["ece_10bin"].append(compute_ece(y_va, p_va, n_bins=N_ECE_BINS))
         buckets["log_loss"].append(float(log_loss(y_va, p_va, labels=[0, 1])))
 
-    out: dict[str, Any] = {"cv": "RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)"}
+    out: dict[str, Any] = {
+        "cv": "RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)",
+        "fold_range_note": (
+            "Empirical 2.5-97.5% dispersion across 50 overlapping CV splits; "
+            "NOT an independent confidence interval for unseen populations."
+        ),
+    }
     for metric, vals in buckets.items():
         arr = np.asarray(vals, dtype=float)
         out[metric] = {
@@ -113,6 +102,7 @@ def repeated_10x5_summary(cat_cols: list[str], c: float, X_all: pd.DataFrame, y_
             "std": float(arr.std()),
             "fold_range_95": [float(np.percentile(arr, 2.5)), float(np.percentile(arr, 97.5))],
         }
+    out["average_precision"] = dict(out["pr_auc"])
     return out
 
 
@@ -127,9 +117,9 @@ def export_single_mode(
     X_all: pd.DataFrame,
     y_all: pd.Series,
 ) -> tuple[dict[str, Any], Pipeline]:
-    cv_5 = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    cv_5 = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
     gs = GridSearchCV(
-        make_pipeline(cat_cols, 1.0),
+        make_logreg_pipeline(cat_cols, 1.0),
         {"model__C": C_GRID},
         cv=cv_5,
         scoring="roc_auc",
@@ -138,7 +128,7 @@ def export_single_mode(
     gs.fit(X_train, y_train)
     best_c = float(gs.best_params_["model__C"])
 
-    pipe = make_pipeline(cat_cols, best_c)
+    pipe = make_logreg_pipeline(cat_cols, best_c)
     pipe.fit(X_train, y_train)
 
     cv_auc = cross_val_score(pipe, X_train, y_train, cv=cv_5, scoring="roc_auc")
@@ -148,60 +138,34 @@ def export_single_mode(
     y_hat = (p_test >= 0.5).astype(int)
     y_test_arr = y_test.to_numpy()
     tn, fp, fn, tp = [int(v) for v in confusion_matrix(y_test_arr, y_hat, labels=[0, 1]).ravel()]
+    avg_prec = float(average_precision_score(y_test_arr, p_test))
     test_metrics = {
         "n": int(len(y_test_arr)),
         "roc_auc": float(roc_auc_score(y_test_arr, p_test)),
-        "pr_auc": float(average_precision_score(y_test_arr, p_test)),
+        "average_precision": avg_prec,
+        "pr_auc": avg_prec,
         "brier": float(brier_score_loss(y_test_arr, p_test)),
-        "ece_10bin": compute_ece(y_test_arr, p_test, n_bins=10),
+        "ece_10bin": compute_ece(y_test_arr, p_test, n_bins=N_ECE_BINS),
         "log_loss": float(log_loss(y_test_arr, p_test, labels=[0, 1])),
         "recall": float(recall_score(y_test_arr, y_hat)),
         "precision": float(precision_score(y_test_arr, y_hat)),
         "confusion_matrix": {"tn": tn, "fp": fp, "fn": fn, "tp": tp},
     }
 
-    prep = pipe.named_steps["prep"]
-    model = pipe.named_steps["model"]
-    num_pipe = prep.named_transformers_["num"]
-    cat_pipe = prep.named_transformers_["cat"]
-    num_imputer = num_pipe.named_steps["imputer"]
-    scaler = num_pipe.named_steps["scaler"]
-    cat_imputer = cat_pipe.named_steps["imputer"]
-    onehot = cat_pipe.named_steps["onehot"]
-
-    numeric = {
-        col: {
-            "median": float(num_imputer.statistics_[i]),
-            "mean": float(scaler.mean_[i]),
-            "scale": float(scaler.scale_[i]),
-        }
-        for i, col in enumerate(NUM_COLS)
-    }
-    categorical = {
-        col: {
-            "mode": float(cat_imputer.statistics_[i]),
-            "categories": [float(c) for c in onehot.categories_[i]],
-        }
-        for i, col in enumerate(cat_cols)
-    }
-
-    output_features = [str(n) for n in prep.get_feature_names_out()]
-    coef = [float(w) for w in np.ravel(model.coef_)]
-    intercept = float(np.ravel(model.intercept_)[0])
-    assert len(coef) == len(output_features), f"{mode_name}: coef/output_features length mismatch"
+    core_spec = extract_mode_spec(mode_name, cat_cols, pipe)
 
     block = {
         "name": mode_name,
         "description": description,
         "n_input_features": len(NUM_COLS) + len(cat_cols),
         "input_features": list(NUM_COLS) + list(cat_cols),
-        "numeric_cols": list(NUM_COLS),
-        "categorical_cols": list(cat_cols),
-        "numeric": numeric,
-        "categorical": categorical,
-        "output_features": output_features,
-        "coef": coef,
-        "intercept": intercept,
+        "numeric_cols": core_spec["numeric_cols"],
+        "categorical_cols": core_spec["categorical_cols"],
+        "numeric": core_spec["numeric"],
+        "categorical": core_spec["categorical"],
+        "output_features": core_spec["output_features"],
+        "coef": core_spec["coef"],
+        "intercept": core_spec["intercept"],
         "metadata": {
             "model": f"LogisticRegression(max_iter=1000, C={best_c})",
             "C": best_c,
@@ -210,14 +174,14 @@ def export_single_mode(
             "cv_5fold_train_std": float(cv_auc.std()),
             "cv_10x5_repeated": rep_cv,
             "test_61": test_metrics,
-            "random_state": 42,
+            "random_state": RANDOM_STATE,
             "sklearn_version": sklearn.__version__,
         },
     }
     print(
         f"[{mode_name}] C={best_c} | train_5cv={cv_auc.mean():.4f}+/-{cv_auc.std():.4f} | "
         f"10x5_auc={rep_cv['roc_auc']['mean']:.4f} | test_auc={test_metrics['roc_auc']:.4f} | "
-        f"out_features={len(coef)}"
+        f"out_features={len(core_spec['coef'])}"
     )
     return block, pipe
 
@@ -366,25 +330,88 @@ def build_golden_cases(
     }
 
 
-def load_external_validation_summary(*, allow_missing_external: bool = False) -> dict[str, Any] | None:
-    """Read verified external validation metrics produced by scripts/evaluate_heart.py."""
-    if not EVAL_METRICS_JSON.exists():
+def _compact_variant_metrics(res: dict[str, Any]) -> dict[str, Any]:
+    """Extract compact nullable-safe metrics and optional bootstrap CIs from an eval result."""
+    ap = res.get("average_precision", res.get("pr_auc"))
+    out: dict[str, Any] = {
+        "roc_auc": res.get("roc_auc"),
+        "average_precision": ap,
+        "pr_auc": res.get("pr_auc", ap),
+        "brier": res.get("brier"),
+        "ece_10bin": res.get("ece_10bin"),
+        "log_loss": res.get("log_loss"),
+        "mean_pred_prob": res.get("mean_pred_prob"),
+    }
+    if "n" in res:
+        out["n"] = res["n"]
+    if "n_pos" in res:
+        out["n_pos"] = res["n_pos"]
+    if "n_neg" in res:
+        out["n_neg"] = res["n_neg"]
+    boot = res.get("bootstrap_ci")
+    if isinstance(boot, dict):
+        out["bootstrap_ci"] = {
+            "seed": boot.get("seed"),
+            "n_bootstrap_requested": boot.get("n_bootstrap_requested"),
+            "n_bootstrap_valid_roc_auc": boot.get("n_bootstrap_valid_roc_auc"),
+            "n_bootstrap_valid_brier": boot.get("n_bootstrap_valid_brier"),
+            "roc_auc_ci_95": (boot.get("roc_auc") or {}).get("ci_95")
+            if isinstance(boot.get("roc_auc"), dict)
+            else None,
+            "average_precision_ci_95": (boot.get("average_precision") or {}).get("ci_95")
+            if isinstance(boot.get("average_precision"), dict)
+            else None,
+            "brier_ci_95": (boot.get("brier") or {}).get("ci_95")
+            if isinstance(boot.get("brier"), dict)
+            else None,
+        }
+    return out
+
+
+def _read_verified_eval_data(
+    *,
+    expected_provenance: dict[str, Any] | None = None,
+    eval_metrics_path: Path = EVAL_METRICS_JSON,
+    allow_missing_external: bool = False,
+) -> dict[str, Any] | None:
+    if not eval_metrics_path.exists():
         if allow_missing_external:
             return None
         raise FileNotFoundError(
-            f"Missing {EVAL_METRICS_JSON}. Run 'python scripts/evaluate_heart.py' first "
+            f"Missing {eval_metrics_path}. Run 'python scripts/evaluate_heart.py' first "
             "or pass --allow-missing-external to export without external validation."
         )
 
-    eval_data = json.loads(EVAL_METRICS_JSON.read_text(encoding="utf-8"))
+    eval_data = json.loads(eval_metrics_path.read_text(encoding="utf-8"))
     ext = eval_data.get("external_validation")
     if not ext:
         if allow_missing_external:
             return None
         raise RuntimeError(
-            f"{EVAL_METRICS_JSON} does not contain 'external_validation'. "
+            f"{eval_metrics_path} does not contain 'external_validation'. "
             "Re-run 'python scripts/evaluate_heart.py' or pass --allow-missing-external."
         )
+
+    if expected_provenance is not None:
+        verify_provenance_match(eval_data.get("provenance"), expected_provenance)
+    return eval_data
+
+
+def load_external_validation_summary(
+    *,
+    expected_provenance: dict[str, Any] | None = None,
+    eval_metrics_path: Path = EVAL_METRICS_JSON,
+    allow_missing_external: bool = False,
+) -> dict[str, Any] | None:
+    """Read and provenance-verify external validation metrics from scripts/evaluate_heart.py."""
+    eval_data = _read_verified_eval_data(
+        expected_provenance=expected_provenance,
+        eval_metrics_path=eval_metrics_path,
+        allow_missing_external=allow_missing_external,
+    )
+    if eval_data is None:
+        return None
+    ext = eval_data["external_validation"]
 
     summary: dict[str, Any] = {
         "model_evaluated": ext["model_evaluated"],
@@ -393,32 +420,32 @@ def load_external_validation_summary(*, allow_missing_external: bool = False) ->
     }
     for key in ["hungarian", "switzerland", "va", "pooled_external"]:
         meta = ext["cohorts"][key]
-        res_raw = ext["results"][key]["raw"]
-        res_clean = ext["results"][key]["impossible_zeros_as_nan"]
-        summary["cohorts"][key] = {
+        res_block = ext["results"][key]
+        cohort_entry: dict[str, Any] = {
             "label": meta["label"],
             "n": meta["n"],
             "n_pos": meta["n_pos"],
             "prevalence": meta["prevalence"],
             "chol_zero_count": meta["chol_zero_count"],
             "trestbps_zero_count": meta["trestbps_zero_count"],
-            "raw": {
-                "roc_auc": res_raw["roc_auc"],
-                "pr_auc": res_raw["pr_auc"],
-                "brier": res_raw["brier"],
-                "ece_10bin": res_raw["ece_10bin"],
-                "log_loss": res_raw["log_loss"],
-                "mean_pred_prob": res_raw["mean_pred_prob"],
-            },
-            "impossible_zeros_as_nan": {
-                "roc_auc": res_clean["roc_auc"],
-                "pr_auc": res_clean["pr_auc"],
-                "brier": res_clean["brier"],
-                "ece_10bin": res_clean["ece_10bin"],
-                "log_loss": res_clean["log_loss"],
-                "mean_pred_prob": res_clean["mean_pred_prob"],
-            },
+            "raw": _compact_variant_metrics(res_block["raw"]),
+            "impossible_zeros_as_nan": _compact_variant_metrics(
+                res_block["impossible_zeros_as_nan"]
+            ),
         }
+        cov = meta.get("coverage")
+        if isinstance(cov, dict):
+            cohort_entry["n_neg"] = cov.get("n_neg")
+            cohort_entry["n_complete_11"] = cov.get("n_complete_11")
+            cohort_entry["n_eligible_11"] = cov.get("n_eligible_11")
+            cohort_entry["eligible_n_pos"] = cov.get("eligible_n_pos")
+            cohort_entry["eligible_n_neg"] = cov.get("eligible_n_neg")
+            cohort_entry["eligible_prevalence"] = cov.get("eligible_prevalence")
+        if "form_eligible_11" in res_block:
+            cohort_entry["form_eligible_11"] = _compact_variant_metrics(
+                res_block["form_eligible_11"]
+            )
+        summary["cohorts"][key] = cohort_entry
     return summary
 
 
@@ -430,8 +457,6 @@ def main(argv: list[str] | None = None) -> None:
         help="Allow exporting model.json without docs/evaluation_metrics.json external validation.",
     )
     args = parser.parse_args(argv)
-
-    ext_summary = load_external_validation_summary(allow_missing_external=args.allow_missing_external)
 
     df_full = pd.read_csv(DATA)
     X_all = df_full.drop(columns="target")
@@ -462,11 +487,48 @@ def main(argv: list[str] | None = None) -> None:
         y_all,
     )
 
+    best_c_map = {
+        "full_13": float(full_block["metadata"]["C"]),
+        "non_invasive_11": float(ni_block["metadata"]["C"]),
+    }
+    expected_provenance = build_provenance_record(
+        DATA,
+        best_c_map=best_c_map,
+        sklearn_version=sklearn.__version__,
+        model_evaluated="non_invasive_11",
+    )
+    ext_summary = load_external_validation_summary(
+        expected_provenance=expected_provenance,
+        eval_metrics_path=EVAL_METRICS_JSON,
+        allow_missing_external=args.allow_missing_external,
+    )
+    verified_eval = _read_verified_eval_data(
+        expected_provenance=expected_provenance,
+        eval_metrics_path=EVAL_METRICS_JSON,
+        allow_missing_external=args.allow_missing_external,
+    )
+    if verified_eval is not None:
+        nested_all = verified_eval.get("nested_cv_10x5_all_303", {})
+        t61_all = verified_eval.get("test_61", {})
+        for block_obj, eval_key in (
+            (full_block, "logreg_full_13"),
+            (ni_block, "logreg_non_invasive_11"),
+        ):
+            if eval_key in nested_all:
+                block_obj["metadata"]["cv_10x5_nested"] = nested_all[eval_key]
+            if eval_key in t61_all:
+                t61_eval = t61_all[eval_key]
+                if "bootstrap_ci" in t61_eval:
+                    block_obj["metadata"]["test_61"]["bootstrap_ci"] = t61_eval["bootstrap_ci"]
+                if "threshold_0_5" in t61_eval:
+                    block_obj["metadata"]["test_61"]["threshold_0_5"] = t61_eval["threshold_0_5"]
+
     top_metadata: dict[str, Any] = {
         "dataset": "UCI Cleveland Heart Disease (N=303; train=242, test=61)",
-        "random_state": 42,
+        "random_state": RANDOM_STATE,
         "sklearn_version": sklearn.__version__,
         "c_grid": C_GRID,
+        "provenance": expected_provenance,
         "cv_5fold_train": "StratifiedKFold(n_splits=5, shuffle=True, random_state=42)",
         "cv_10x5_repeated": "RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)",
     }

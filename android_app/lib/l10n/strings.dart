@@ -42,14 +42,25 @@ const Map<String, String> kEnglishStrings = <String, String>{
   'nonInvasiveOmitted':
       'Non-Invasive Screening mode excludes fluoroscopy (ca) and thallium scan (thal).',
   'autoRouteBanner':
-      'Clinical safety auto-routing active: ca or thal is marked "Not tested / Unknown", '
-          'so inference automatically switched to non_invasive_11 instead of assuming '
-          'healthy defaults (ca=0, thal=3), which would shift log-odds by -2.0389.',
+      'Clinical safety auto-routing active: {missing} is marked "Not tested / Unknown", '
+          'so inference automatically switched to non_invasive_11 instead of mode-imputing '
+          'inside full_13 (where ca=0 has weight {ca0} and thal=3 has weight {thal3}; '
+          'these are full_13 weights, not a fixed inter-model difference).',
   'unknownOption': 'Not tested / Unknown',
 
   // --- Presets ------------------------------------------------------------
-  'presetsHeading': 'Clinical Presets',
-  'presetsHint': 'Tap any patient profile to populate inputs live',
+  'presetsHeading': 'Clinical Presets (Illustrative Samples)',
+  'presetsHint': 'Tap an illustrative sample profile, or enter your own 11+ inputs below',
+  'btnClearProfile': 'Clear All & Start Fresh',
+  'selectHint': 'Select...',
+  'freshStartTitle': 'Fresh profile — no personal risk calculated yet',
+  'freshStartBody':
+      'Complete the 11 required clinical inputs below (ca and thal default to Not tested / Unknown) or choose an illustrative sample profile.',
+  'missingRequiredFmt': 'Remaining required inputs ({count}/11): {fields}',
+  'sampleBannerClean':
+      'Illustrative sample active: {label} — demo preset values, not personal data.',
+  'sampleBannerEdited':
+      'Sample edited ({label}): you changed {edited}. Remaining fields still use this sample profile.',
   'presetLowTitle': 'Low-Risk Profile',
   'presetLowDesc': '42F · normal stress & ca=0, thal=3',
   'presetModerateTitle': 'Moderate-Risk Profile',
@@ -106,17 +117,29 @@ const Map<String, String> kEnglishStrings = <String, String>{
   'bandLower': 'Lower risk band',
   'bandModerate': 'Moderate risk band',
   'bandHigher': 'Higher risk band',
+  'bandLowerRangeFmt': 'Lower risk band (< {low}%)',
+  'bandModerateRangeFmt': 'Moderate risk band ({low}%–{mod}%)',
+  'bandHigherRangeFmt': 'Higher risk band (≥ {mod}%)',
   'bandNote':
-      'Risk bands (<35% lower, 35-65% moderate, ≥65% higher) are illustrative '
-          'cut-offs, not clinical thresholds. Not for medical decisions.',
+      'Risk bands (<{low}% lower, {low}–{mod}% moderate, ≥{mod}% higher) are illustrative '
+          'cut-offs from model.json, separate from the 50% (0.50) classification cutoff. Not for medical decisions.',
+  'resultInterpFmt':
+      'Educational estimate for the UCI concurrent label — not medical diagnosis or future-years risk prediction. Active: {mode} ({omitted}).',
+  'omittedNoteFull': '13 inputs incl. ca & thal + stress/ECG',
+  'omittedNoteNi': 'ca & thal excluded; stress/ECG inputs used',
 
   // --- Validation & loading ----------------------------------------------
-  'errorNotANumber': '{field} must be a number.',
+  'errorNotANumber': '{field} must be a valid number.',
+  'errorMustBeInteger': '{field} must be a whole number (no decimal point).',
   'errorOutOfRange': '{field} must be between {min} and {max}.',
   'errorPleaseEnter': 'Please enter a value for {field}.',
+  'errorPleaseSelect': 'Please select a value for {field}.',
   'errorModelLoading': 'Loading on-device model...',
   'errorModelLoad': 'Could not load the model: {error}',
-  'fixValidationPrompt': 'Fix the highlighted input values to update live risk.',
+  'fixValidationPrompt': 'Fix the highlighted input values to compute risk.',
+  'invalidInputTitle': 'Prediction paused — fix invalid inputs',
+  'invalidInputExplainBody':
+      'Return to the Assess tab and fix the highlighted fields to view the exact equation, Δz breakdown, and What-If sensitivity.',
 
   // --- Explain tab --------------------------------------------------------
   'explainTitle': 'Additive Log-Odds Explainability',
@@ -136,12 +159,12 @@ const Map<String, String> kEnglishStrings = <String, String>{
   'whatIfReset': 'Reset sliders',
   'caveatTitle': 'Understanding counter-intuitive weights (age, fbs, cp=4)',
   'caveatBody':
-      '• Why age is -0.0609 in full_13: univariately in Cleveland, older age raises risk '
-          '(r = +0.223), but age correlates with ca (r = +0.363) and lower thalach (r = -0.394). '
-          'Conditioning on all 13 markers flips the residual partial slope slightly negative.\n'
-          '• Why fbs > 120 (-0.1033) is near zero: only 45/303 patients had fbs=1 with similar '
+      '• Why age is {ageFull} in full_13: univariately in Cleveland, older age correlates '
+          'positively with the label (r = +0.223), but age correlates with ca (r = +0.363) and lower thalach (r = -0.394). '
+          'Conditioning on all markers gives partial slope {ageFull} in full_13 ({ageNi} in non_invasive_11).\n'
+          '• Why fbs > 120 ({fbs1}) is near zero: only 45/303 patients had fbs=1 with similar '
           'prevalence (48.9% vs 45.3%, p = 0.746), reflecting sampling noise.\n'
-          '• Why asymptomatic cp=4 raises risk (+1.0306): patients referred for angiography '
+          '• Why asymptomatic cp=4 carries weight {cp4}: patients referred for angiography '
           'without typical angina had silent ischemia or abnormal stress tests (72.9% prevalence).',
 
   // --- Lab & Info tab -----------------------------------------------------
@@ -157,20 +180,23 @@ const Map<String, String> kEnglishStrings = <String, String>{
       'This Android app evaluates identical arithmetic formulas and risk thresholds from '
           'mobile_export/model.json as the web runtime — zero ML runtime libraries, zero network calls.',
   'labInternalTitle': 'Internal Cleveland Validation (N=303)',
-  'labFoldRangeNote': '10×5 Repeated Stratified CV (50 folds) — brackets show 95% fold range (2.5–97.5%).',
+  'labFoldRangeNote':
+      'Primary benchmark: Nested 10×5 CV (inner C tuning). Final weights fit strictly on N=242; '
+          '50-fold brackets [2.5–97.5%] show fold dispersion, NOT an independent population CI.',
   'labMetricCol': 'Metric',
+  'labNestedCvCol': 'Nested 10×5',
   'labRepCvCol': '10×5 CV',
   'labTest61Col': 'Test (61)',
   'labTrainCvFmt': '5-fold train CV ROC-AUC (N=242): {mean} ± {std} · C={c} · {dims} features',
   'labExternalTitle': 'Zero-Retraining UCI External Validation',
   'labExternalNote':
-      'Switzerland (100%) and VA Long Beach (24.5% chol, 0.5% trestbps) encode missing vitals as 0. '
-          'Cleaning chol/trestbps=0 → NaN improves pooled AUC, while steep hospital prevalence shifts '
-          '(36.1% Hungarian vs 93.5% Switzerland vs 74.5% VA) degrade uncalibrated probabilities.',
+      'Switzerland (100% chol=0 -> 0/123 form-eligible, only 8 negatives, 63.2% mean pred vs 93.5% prevalence) and VA (24.5% chol=0) '
+          'show severe prevalence/missingness shifts that degrade uncalibrated probabilities. Eligible AUC differences reflect cohort selection, not causal imputation benefit.',
   'labCohortCol': 'Cohort',
   'labNPrevCol': 'N (Prev)',
   'labRawAucEceCol': 'Raw AUC / ECE',
   'labCleanAucEceCol': 'Clean AUC / ECE',
+  'labEligibleAucEceCol': 'Eligible 11/11',
   'labPredObsCol': 'Pred / Obs',
   'cohortHungarian': 'Hungarian',
   'cohortSwitzerland': 'Switzerland',
@@ -212,13 +238,24 @@ const Map<String, String> kPersianStrings = <String, String>{
   'nonInvasiveOmitted':
       'در حالت غربالگری غیرتهاجمی، آزمایش‌های فلوروسکوپی (ca) و اسکن تالیوم (thal) لحاظ نمی‌شوند.',
   'autoRouteBanner':
-      'مسیریابی ایمن خودکار فعال شد: به دلیل نامشخص بودن ca یا thal، محاسبه با مدل ۱۱ ویژگی '
-          'non_invasive_11 انجام شد و مقادیر نامشخص هرگز با مقادیر سالم (ca=0, thal=3) پر نمی‌شوند (-2.0389 log-odds).',
+      'مسیریابی ایمن خودکار فعال شد: به دلیل نامشخص بودن {missing}، محاسبه با مدل ۱۱ ویژگی '
+          'non_invasive_11 انجام شد؛ در مدل full_13 جایگزینی پیش‌فرض، ca=0 (ضریب {ca0}) و/یا thal=3 (ضریب {thal3}) '
+          'را می‌گذاشت (این‌ها ضرایب دسته در full_13 هستند، نه اختلاف ثابت دو مدل یا اثر فقدان یک تست).',
   'unknownOption': 'آزمایش نشده / نامشخص',
 
   // --- Presets ------------------------------------------------------------
-  'presetsHeading': 'نمونه‌های بالینی آماده',
-  'presetsHint': 'برای پر کردن سریع مقادیر، یکی از پروفایل‌ها را لمس کنید',
+  'presetsHeading': 'نمونه‌های بالینی آماده (پروفایل‌های نمایشی)',
+  'presetsHint': 'یک نمونهٔ نمایشی انتخاب کنید یا ۱۱ ورودی لازم زیر را پر کنید',
+  'btnClearProfile': 'پاک‌کردن همه و شروع تازه',
+  'selectHint': 'انتخاب کنید...',
+  'freshStartTitle': 'پروفایل تازه — هنوز نتیجه‌ای محاسبه نشده است',
+  'freshStartBody':
+      'برای محاسبه، هر ۱۱ ورودی لازم زیر را تکمیل کنید (آزمایش‌های ca و thal به‌طور پیش‌فرض نامشخص هستند) یا یکی از نمونه‌های آماده را انتخاب کنید.',
+  'missingRequiredFmt': 'ورودی‌های لازم باقی‌مانده ({count}/11): {fields}',
+  'sampleBannerClean':
+      'پروفایل نمونه فعال است: «{label}» — مقادیر نمایشی نمونه هستند، نه دادهٔ شخصی.',
+  'sampleBannerEdited':
+      'پروفایل نمونهٔ ویرایش‌شده («{label}»): شما {edited} را تغییر دادید؛ سایر فیلدها همچنان مقادیر همین نمونه هستند.',
   'presetLowTitle': 'پروفایل کم‌ریسک',
   'presetLowDesc': 'زن 42 ساله · آزمایش‌های طبیعی',
   'presetModerateTitle': 'پروفایل ریسک متوسط',
@@ -275,17 +312,29 @@ const Map<String, String> kPersianStrings = <String, String>{
   'bandLower': 'ریسک کمتر',
   'bandModerate': 'ریسک متوسط',
   'bandHigher': 'ریسک بالاتر',
+  'bandLowerRangeFmt': 'ریسک کمتر (< {low}%)',
+  'bandModerateRangeFmt': 'ریسک متوسط ({low}%–{mod}%)',
+  'bandHigherRangeFmt': 'ریسک بالاتر (≥ {mod}%)',
   'bandNote':
-      'این بازه‌های ریسک فقط برای نمایش هستند و آستانه‌ی بالینی نیستند. '
-          'این یک پروژه‌ی آموزشی است و نباید مبنای تصمیم پزشکی قرار گیرد.',
+      'بازه‌های نمایشی (<{low}% کمتر، {low}–{mod}% متوسط، ≥{mod}% بالاتر) از model.json خوانده می‌شوند، '
+          'از آستانهٔ ۵۰٪ (0.50) دسته‌بندی جدا هستند و آستانهٔ بالینی نیستند. این یک پروژه‌ی آموزشی است.',
+  'resultInterpFmt':
+      'این عدد برآورد مدل از وجود بیماری در داده‌های مشابه UCI است. برای تشخیص پزشکی یا پیش‌بینی ابتلا در سال‌های آینده طراحی نشده است. فعال: {mode} ({omitted}).',
+  'omittedNoteFull': '۱۳ ویژگی شامل ca و thal + تست ورزش و نوار قلب',
+  'omittedNoteNi': 'ca و thal کنار گذاشته شدند؛ تست ورزش و نوار قلب لحاظ می‌شوند',
 
   // --- Validation & loading ----------------------------------------------
-  'errorNotANumber': 'مقدار {field} باید یک عدد باشد.',
+  'errorNotANumber': 'مقدار {field} باید یک عدد معتبر باشد.',
+  'errorMustBeInteger': 'مقدار {field} باید یک عدد صحیح (بدون اعشار) باشد.',
   'errorOutOfRange': 'مقدار {field} باید بین {min} و {max} باشد.',
   'errorPleaseEnter': 'لطفاً مقدار {field} را وارد کنید.',
+  'errorPleaseSelect': 'لطفاً گزینهٔ {field} را انتخاب کنید.',
   'errorModelLoading': 'مدل در حال بارگذاری است، لطفاً کمی صبر کنید...',
   'errorModelLoad': 'بارگذاری مدل ممکن نشد: {error}',
-  'fixValidationPrompt': 'برای به‌روزرسانی ریسک، مقادیر خطادار را اصلاح کنید.',
+  'fixValidationPrompt': 'برای محاسبهٔ ریسک، مقادیر خطادار را اصلاح کنید.',
+  'invalidInputTitle': 'محاسبه متوقف شد — ورودی‌ها را اصلاح کنید',
+  'invalidInputExplainBody':
+      'برای مشاهدهٔ معادلهٔ دقیق، نمودار Δz و تحلیل «چه می‌شود اگر»، به تب ارزیابی برگردید و مقادیر نامعتبر زیر را اصلاح کنید.',
 
   // --- Explain tab --------------------------------------------------------
   'explainTitle': 'توضیح‌پذیری دقیق لگاریتم شانس',
@@ -305,12 +354,12 @@ const Map<String, String> kPersianStrings = <String, String>{
   'whatIfReset': 'بازنشانی اسلایدرها',
   'caveatTitle': 'توضیح ضرایب هم‌خطی و سوگیری ارجاع (age، fbs، cp=4)',
   'caveatBody':
-      '• چرا ضریب age در full_13 کمی منفی (-0.0609) است؟ به‌صورت تک‌متغیره سن ریسک را بالا می‌برد '
-          '(r = +0.223)، اما سن با ca (r = +0.363) و کاهش thalach (r = -0.394) همبستگی دارد و با کنترل هم‌زمان همه، '
-          'شیب باقیمانده اندکی منفی می‌شود.\n'
-          '• چرا fbs > 120 (-0.1033) نزدیک صفر است؟ تنها 45/303 بیمار قند ناشتای بالا داشته‌اند و شیوع دو گروه مشابه است '
+      '• چرا ضریب age در full_13 برابر {ageFull} است؟ به‌صورت تک‌متغیره سن با برچسب بیماری همبستگی مثبت دارد '
+          '(r = +0.223)، اما با ca (r = +0.363) و کاهش thalach (r = -0.394) همبستگی دارد و با کنترل هم‌زمان همه، '
+          'شیب باقیمانده در full_13 برابر {ageFull} (و در non_invasive_11 برابر {ageNi}) است.\n'
+          '• چرا fbs > 120 ({fbs1}) نزدیک صفر است؟ تنها 45/303 بیمار قند ناشتای بالا داشته‌اند و شیوع دو گروه مشابه است '
           '(48.9% در برابر 45.3%, p = 0.746).\n'
-          '• چرا درد بدون علامت (cp=4) ریسک را بالا می‌برد (+1.0306)؟ بیماران بدون درد تیپیک در بخش آنژیوگرافی '
+          '• چرا درد بدون علامت (cp=4) وزن {cp4} دارد؟ بیماران بدون درد تیپیک در بخش آنژیوگرافی '
           'به دلیل ایسکمی خاموش یا تست ورزش غیرطبیعی ارجاع شده‌اند (شیوع 72.9%).',
 
   // --- Lab & Info tab -----------------------------------------------------
@@ -326,19 +375,23 @@ const Map<String, String> kPersianStrings = <String, String>{
       'نسخه‌ی اندروید دقیقاً فرمول‌های خطی و آستانه‌های فایل mobile_export/model.json را مشابه وب اجرا می‌کند؛ '
           'بدون کتابخانه‌ی ML و بدون هیچ دسترسی به اینترنت.',
   'labInternalTitle': 'اعتبارسنجی داخلی کلیولند (N=303)',
-  'labFoldRangeNote': 'اعتبارسنجی تکراری 10×5 (50 فولد) — بازه‌ها نشان‌دهنده‌ی صدک 2.5–97.5 فولدها هستند.',
+  'labFoldRangeNote':
+      'معیار اصلی: Nested 10×5 CV (تنظیم C در فولد داخلی). وزن‌های نهایی فقط روی N=242 برازش شده‌اند؛ '
+          'بازه‌های [2.5–97.5%] پراکندگی ۵۰ فولد هستند و فاصلهٔ اطمینان مستقل محسوب نمی‌شوند.',
   'labMetricCol': 'معیار',
+  'labNestedCvCol': 'Nested 10×5',
   'labRepCvCol': 'CV 10×5',
   'labTest61Col': 'آزمون (61)',
   'labTrainCvFmt': 'CV 5تایی آموزش (N=242): {mean} ± {std} · C={c} · {dims} ویژگی',
   'labExternalTitle': 'اعتبارسنجی خارجی UCI بدون بازآموزی',
   'labExternalNote':
-      'در داده‌های سوئیس (100%) و لانگ‌بیچ (24.5% کلسترول و 0.5% فشار خون) مقادیر نامشخص با 0 ثبت شده‌اند. '
-          'تبدیل 0 به NaN تفکیک کل را بهتر می‌کند، اما تفاوت شدید شیوع بیمارستان‌ها کالیبراسیون را کاهش می‌دهد.',
+      'سوئیس (100% کلسترول 0 ← 0/123 واجدشرایط، تنها 8 منفی، پیش‌بینی میانگین 63.2% در برابر شیوع 93.5%) و VA (24.5% کلسترول 0) '
+          'دارای تغییر شدید شیوع و فقدان داده هستند؛ تفاوت AUC زیرگروه واجدشرایط ناشی از سوگیری انتخاب است نه اثر علّی جایگزینی.',
   'labCohortCol': 'گروه',
   'labNPrevCol': 'تعداد (شیوع)',
   'labRawAucEceCol': 'AUC/ECE خام',
   'labCleanAucEceCol': 'AUC/ECE تمیز',
+  'labEligibleAucEceCol': 'واجدشرایط 11/11',
   'labPredObsCol': 'پیش‌بینی / واقعی',
   'cohortHungarian': 'مجارستان',
   'cohortSwitzerland': 'سوئیس',

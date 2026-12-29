@@ -1,6 +1,7 @@
 // input_parsing_test.dart
 //
-// Unit tests for the Persian/Arabic digit and separator handling.
+// Unit tests for the Persian/Arabic digit, separator, integer vs decimal,
+// and strict malformed-input rejection policies.
 //
 // Run with:  flutter test
 
@@ -9,129 +10,113 @@ import 'package:heart_risk_offline/input_parsing.dart';
 
 void main() {
   group('parseLocalizedNumber', () {
-    test('accepts Persian digits', () {
-      expect(parseLocalizedNumber('۱۲۳'), 123);
+    test('accepts Persian and Arabic-Indic integers', () {
+      expect(parseLocalizedNumber('۵۵', allowDecimal: false), 55);
+      expect(parseLocalizedNumber('۱۲۳', allowDecimal: false), 123);
+      expect(parseLocalizedNumber('١٢٣', allowDecimal: false), 123);
+      expect(parseLocalizedNumber('٣٠', allowDecimal: false), 30);
     });
 
-    test('accepts Arabic-Indic digits', () {
-      expect(parseLocalizedNumber('٣٠'), 30);
-    });
-
-    test('accepts the Arabic decimal separator', () {
+    test('accepts the Arabic decimal separator and comma decimal', () {
+      expect(parseLocalizedNumber('۱٫۵'), 1.5);
       expect(parseLocalizedNumber('۱۲٫۵'), 12.5);
-    });
-
-    test('treats a single comma as the decimal point', () {
       expect(parseLocalizedNumber('1,5'), 1.5);
+      expect(parseLocalizedNumber('۱,۵'), 1.5);
     });
 
     test('trims surrounding whitespace', () {
       expect(parseLocalizedNumber('  42 '), 42);
     });
 
-    test('rejects letters', () {
+    test('rejects letters and mixed alphanumeric text without stripping', () {
       expect(parseLocalizedNumber('abc'), isNull);
+      expect(parseLocalizedNumber('12abc'), isNull);
+      expect(parseLocalizedNumber('12a3'), isNull);
     });
 
-    test('rejects an empty string', () {
+    test('rejects an empty or whitespace string', () {
       expect(parseLocalizedNumber(''), isNull);
       expect(parseLocalizedNumber('   '), isNull);
     });
 
-    // --- extra cases that matter for the form ------------------------------
-
-    test('accepts a plain Latin number and a plain Latin decimal', () {
+    test('accepts plain Latin numbers and decimals', () {
       expect(parseLocalizedNumber('55'), 55);
       expect(parseLocalizedNumber('1.0'), 1.0);
       expect(parseLocalizedNumber('2.3'), 2.3);
-    });
-
-    test('handles a Persian decimal with Persian digits and ٫', () {
       expect(parseLocalizedNumber('۰٫۸'), 0.8);
       expect(parseLocalizedNumber('۱۲٫۰'), 12.0);
-    });
-
-    test('handles a comma-decimal with Persian digits', () {
-      expect(parseLocalizedNumber('۱,۵'), 1.5);
-    });
-
-    test('handles a mixed-script number (Persian and Latin digits)', () {
       expect(parseLocalizedNumber('۱۲3'), 123);
     });
 
-    test('treats a single comma as the decimal point (per the spec)', () {
-      // The rule is explicit: with no '.' and exactly one ',', that comma IS
-      // the decimal mark. So "1,234" means 1.234, exactly like "1,5" means 1.5.
+    test('treats a single comma as decimal point when allowDecimal is true', () {
       expect(parseLocalizedNumber('1,234'), 1.234);
     });
 
-    test('treats several commas as thousands separators', () {
-      // Two or more commas cannot be a decimal point, so they are grouping
-      // marks and simply disappear.
-      expect(parseLocalizedNumber('1,234,567'), 1234567);
+    test('rejects multiple separators, mixed separators, and thousands grouping', () {
+      // Intentional behavior policy (Stage 2): clinical fields are bounded <= 600,
+      // so grouping commas/٬ are never silently stripped (prevents 1,2,3 -> 123).
+      expect(parseLocalizedNumber('1,2,3'), isNull);
+      expect(parseLocalizedNumber('1.2.3'), isNull);
+      expect(parseLocalizedNumber('1,234,567'), isNull);
+      expect(parseLocalizedNumber('1,234.5'), isNull);
+      expect(parseLocalizedNumber('1٬234'), isNull);
     });
 
-    test('ignores the Arabic thousands separator', () {
-      // U+066C is a grouping mark and carries no numeric value.
-      expect(parseLocalizedNumber('1٬234'), 1234);
+    test('integer policy (allowDecimal: false) rejects decimals and separators', () {
+      expect(parseLocalizedNumber('55.5', allowDecimal: false), isNull);
+      expect(parseLocalizedNumber('۱٫۵', allowDecimal: false), isNull);
+      expect(parseLocalizedNumber('1,5', allowDecimal: false), isNull);
+      expect(parseLocalizedNumber('55.', allowDecimal: false), isNull);
+      expect(parseLocalizedNumber('55', allowDecimal: false), 55);
     });
 
-    test('rejects a lone separator and junk', () {
+    test('parses negative values cleanly without stripping minus sign', () {
+      expect(parseLocalizedNumber('-55'), -55.0);
+      expect(parseLocalizedNumber('−55', allowDecimal: false), -55.0);
+      expect(parseLocalizedNumber('-1.5'), -1.5);
+    });
+
+    test('rejects lone separators, incomplete decimals, and scientific notation', () {
       expect(parseLocalizedNumber(','), isNull);
       expect(parseLocalizedNumber('.'), isNull);
       expect(parseLocalizedNumber('-'), isNull);
-      expect(parseLocalizedNumber('12abc'), isNull);
+      expect(parseLocalizedNumber('1.'), isNull);
+      expect(parseLocalizedNumber('.5'), isNull);
+      expect(parseLocalizedNumber('1e2'), isNull);
     });
 
     test('never returns a non-finite value', () {
-      // A 400-digit number overflows a double; the parser must give up rather
-      // than hand back an infinity.
       final huge = parseLocalizedNumber(List.filled(400, '9').join());
       expect(huge == null || huge.isFinite, isTrue);
     });
   });
 
   group('normalizeDigits', () {
-    test('converts each digit script to Latin', () {
+    test('converts each digit script to Latin and keeps non-digit junk', () {
       expect(normalizeDigits('۰۱۲۳۴۵۶۷۸۹'), '0123456789');
       expect(normalizeDigits('٠١٢٣٤٥٦٧٨٩'), '0123456789');
       expect(normalizeDigits('0123456789'), '0123456789');
-    });
-
-    test('converts the Arabic decimal separator to a dot', () {
       expect(normalizeDigits('۱۲٫۵'), '12.5');
-    });
-
-    test('leaves other characters untouched', () {
-      expect(normalizeDigits('ab-'), 'ab-');
+      expect(normalizeDigits('−55'), '-55');
+      expect(normalizeDigits('ab-1٬2'), 'ab-1٬2');
     });
   });
 
-  group('isPlausibleNumberInput (the TextField formatter rule)', () {
-    test('allows partial input in every script', () {
+  group('isPlausibleNumberInput (transient typing vs final parsing)', () {
+    test('allows partial input while rejecting letters and multiple separators', () {
       expect(isPlausibleNumberInput(''), isTrue);
+      expect(isPlausibleNumberInput('-'), isTrue);
       expect(isPlausibleNumberInput('12'), isTrue);
       expect(isPlausibleNumberInput('۱۲'), isTrue);
       expect(isPlausibleNumberInput('٣٠'), isTrue);
       expect(isPlausibleNumberInput('1.'), isTrue);
       expect(isPlausibleNumberInput('1,'), isTrue);
       expect(isPlausibleNumberInput('۱٫'), isTrue);
-    });
 
-    test('rejects letters and a second separator', () {
       expect(isPlausibleNumberInput('1a'), isFalse);
       expect(isPlausibleNumberInput('1.2.3'), isFalse);
       expect(isPlausibleNumberInput('1,2,3'), isFalse);
-    });
-
-    test('kDigitsAnyScript keeps Persian and Arabic digits', () {
-      // This is the pattern handed to FilteringTextInputFormatter.allow in the
-      // form; it must not strip non-Latin digits.
-      expect(kDigitsAnyScript.hasMatch('۵'), isTrue);
-      expect(kDigitsAnyScript.hasMatch('٥'), isTrue);
-      expect(kDigitsAnyScript.hasMatch('5'), isTrue);
-      expect(kDigitsAnyScript.hasMatch('٫'), isTrue);
-      expect(kDigitsAnyScript.hasMatch('a'), isFalse);
+      expect(isPlausibleNumberInput('1.5', allowDecimal: false), isFalse);
     });
   });
 }

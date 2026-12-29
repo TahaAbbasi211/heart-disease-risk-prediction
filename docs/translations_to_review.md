@@ -106,41 +106,38 @@ field's own label, so the message reads e.g. «مقدار سن باید بین 2
 
 | # | English | Persian | Where it appears | Note |
 |---|---|---|---|---|
-| 47 | {field} must be a number. | مقدار {field} باید یک عدد باشد. | red text, unparsable input | |
-| 48 | {field} must be between {min} and {max}. | مقدار {field} باید بین {min} و {max} باشد. | red text, out of range | Written to match the phrasing you specified. |
-| 49 | Please enter a value for {field}. | لطفاً مقدار {field} را وارد کنید. | red text, empty field | Uses the same «لطفاً … را وارد کنید» pattern you gave. |
+| 47 | {field} must be a valid number. | مقدار {field} باید یک عدد معتبر باشد. | hero invalid card & field error | Strict localization parser rejects grouping separators and invalid tokens without stripping. |
+| 48 | {field} must be a whole number (no decimal point). | مقدار {field} باید یک عدد صحیح (بدون اعشار) باشد. | integer fields (`age`, `trestbps`, `chol`, `thalach`) | Enforces integer-only policy separately from `oldpeak`. |
+| 49 | {field} must be between {min} and {max}. | مقدار {field} باید بین {min} و {max} باشد. | out-of-range error | Uses the same «لطفاً / باید» phrasing pattern. |
+| 50 | Please enter a value for {field}. / Please select a value for {field}. | لطفاً مقدار {field} را وارد کنید. / لطفاً گزینهٔ {field} را انتخاب کنید. | empty field / dropdown prompt | Clean distinction between typed fields and dropdowns. |
 
-### 2e. Model-loading messages
-
-Only reachable if the bundled model file is missing or corrupt — in a normal
-install the user never sees these.
+### 2e. Model-loading & invalid-input messages
 
 | # | English | Persian | Where it appears |
 |---|---|---|---|
-| 50 | The model is still loading, please wait. | مدل هنوز در حال بارگذاری است، لطفاً کمی صبر کنید. | shown instead of the form if Predict is tapped before the asset loads |
-| 51 | Could not load the model: {error} | بارگذاری مدل ممکن نشد: {error} | shown instead of the form if `assets/model.json` cannot be parsed |
+| 51 | Loading on-device model... | مدل در حال بارگذاری است، لطفاً کمی صبر کنید... | shown only while bundled JSON initializes (never shown for user input errors) |
+| 52 | Prediction paused — fix invalid inputs | محاسبه متوقف شد — ورودی‌ها را اصلاح کنید | Assess & Explain invalid-input guidance cards |
+| 53 | Could not load the model: {error} | بارگذاری مدل ممکن نشد: {error} | shown only if `assets/model.json` cannot be parsed |
 
 `{error}` is the raw Dart exception text. It stays in English because it is a
 technical diagnostic, not user-facing prose.
 
-### 2f. V2.0.0 Additions (Dual-Mode Auto-Routing, Explainability & Lab Card)
+### 2f. V2.0.0+3 Additions (Strict Fresh Start, Dynamic Bands, Explainability & Nested/External Lab Card)
 
-Added in **BIOVANTA · HEART V2.0.0** inside `android_app/lib/l10n/strings.dart`:
+Updated in **BIOVANTA · HEART `2.0.0+3`** inside `android_app/lib/l10n/strings.dart`:
 
 | Key | English | Persian | Where it appears |
 |---|---|---|---|
 | `navAssess` / `navExplain` / `navLabInfo` | Assess / Explain / Lab & Info | ارزیابی / تحلیل Δz / کارت مدل | Bottom glass navigation dock |
 | `themeTooltip` / `languageTooltip` | Switch Obsidian Dark / Clinical Paper; Switch English / فارسی | تغییر تم تاریک / کاغذ بالینی؛ تغییر زبان فارسی / English | Header bar tooltips |
+| `freshStartTitle` / `btnClearProfile` | Fresh profile — no personal risk calculated yet / Clear All & Start Fresh | پروفایل تازه — هنوز نتیجه‌ای محاسبه نشده است / پاک‌کردن همه و شروع تازه | Fresh-start hero card & clear action |
+| `sampleBannerClean` / `sampleBannerEdited` | Illustrative sample active / Sample edited ({label}) | پروفایل نمونه فعال است / پروفایل نمونهٔ ویرایش‌شده | Persistent sample provenance & edit tracker |
 | `modeFull13` / `modeNonInvasive11` | Full Clinical · 13 / Non-Invasive · 11 | بالینی کامل · 13 / غیرتهاجمی · 11 | Inference mode selector |
 | `unknownOption` | Not tested / Unknown | آزمایش نشده / نامشخص | `ca` and `thal` dropdown unknown option |
-| `autoRouteBanner` | Clinical safety auto-routing active: ca or thal is marked "Not tested / Unknown", so inference automatically switched to non_invasive_11 instead of assuming healthy defaults (ca=0, thal=3), which would shift log-odds by -2.0389. | مسیریابی ایمن خودکار فعال شد: به دلیل نامشخص بودن ca یا thal، محاسبه با مدل ۱۱ ویژگی non_invasive_11 انجام شد و مقادیر نامشخص هرگز با مقادیر سالم (ca=0, thal=3) پر نمی‌شوند (-2.0389 log-odds). | Assess tab safety callout |
-| `nonInvasiveOmitted` | Non-Invasive Screening mode excludes fluoroscopy (ca) and thallium scan (thal). | در حالت غربالگری غیرتهاجمی، آزمایش‌های فلوروسکوپی (ca) و اسکن تالیوم (thal) لحاظ نمی‌شوند. | Specialized tests card note |
-| `presetsHeading` / `presetsHint` | Clinical Presets / Tap any patient profile to populate inputs live | نمونه‌های بالینی آماده / برای پر کردن سریع مقادیر، یکی از پروفایل‌ها را لمس کنید | Horizontal preset deck |
-| `explainTitle` / `equationTitle` / `contributionsTitle` | Additive Log-Odds Explainability / Exact Logistic Equation / Per-Feature Contributions (Δz) | توضیح‌پذیری دقیق لگاریتم شانس / معادله‌ی دقیق لجستیک / سهم هر ویژگی (Δz) | Explain tab |
-| `whatIfTitle` / `whatIfInvasiveToggle` / `whatIfReset` | What-If Sensitivity Explorer / Mask ca & thal as Unknown (route to non_invasive_11) / Reset sliders | کاوشگر حساسیت «چه می‌شود اگر» / نامشخص کردن ca و thal (مسیر non_invasive_11) / بازنشانی اسلایدرها | What-If explorer |
-| `caveatTitle` | Understanding counter-intuitive weights (age, fbs, cp=4) | توضیح ضرایب هم‌خطی و سوگیری ارجاع (age، fbs، cp=4) | Collinearity expansion tile |
-| `labInternalTitle` / `labExternalTitle` / `labOfflineTitle` | Internal Cleveland Validation (N=303) / Zero-Retraining UCI External Validation / Verified Offline Privacy | اعتبارسنجی داخلی کلیولند (N=303) / اعتبارسنجی خارجی UCI بدون بازآموزی / حریم خصوصی و آفلاین بودن | Lab & Info tab |
-| `cohortHungarian` / `cohortSwitzerland` / `cohortVa` / `cohortPooled` | Hungarian / Switzerland / VA Long Beach / Pooled External | مجارستان / سوئیس / لانگ‌بیچ VA / تجمیع خارجی | External validation cards |
+| `autoRouteBanner` | Safe auto-routing active: because {missing} is Unknown, inference ran using the 11-feature `non_invasive_11` model instead of imputing `ca=0` (`{ca0}`) and/or `thal=3` (`{thal3}`) inside `full_13`... | مسیریابی ایمن خودکار فعال شد: به دلیل نامشخص بودن {missing}، محاسبه با مدل ۱۱ ویژگی `non_invasive_11` انجام شد... | Assess tab safety callout (dynamic weights from `model.json`) |
+| `resultInterpFmt` | Educational estimate for the UCI concurrent label — not medical diagnosis or future-years risk prediction. Active: {mode} ({omitted}). | این عدد برآورد مدل از وجود بیماری در داده‌های مشابه UCI است. برای تشخیص پزشکی یا پیش‌بینی ابتلا در سال‌های آینده طراحی نشده است... | Concise educational note inside result hero card |
+| `bandLowerRangeFmt` / `bandNote` | Lower risk band (< {low}%) / Risk bands (<{low}% lower, {low}–{mod}% moderate, ≥{mod}% higher) are illustrative cut-offs from `model.json`, separate from 50% (0.50)... | ریسک کمتر (< {low}%) / بازه‌های نمایشی ... از `model.json` خوانده می‌شوند، از آستانهٔ ۵۰٪ (0.50) جدا هستند... | Hero pill badge & footnote |
+| `labNestedCvCol` / `labEligibleAucEceCol` | Nested 10×5 / Eligible 11/11 | Nested 10×5 / واجدشرایط 11/11 | Lab & Info primary Nested CV & pre-imputation coverage rows |
 
 ---
 

@@ -389,11 +389,17 @@ class _InternalModeBlock extends StatelessWidget {
     if (meta == null) return const SizedBox.shrink();
 
     final rep = meta.cv10x5Repeated;
+    final nested = meta.cv10x5Nested;
     final t61 = meta.test61;
 
     String fmtCv(MetricSummary m) =>
         '${m.mean.toStringAsFixed(3)} ± ${m.std.toStringAsFixed(3)} '
         '[${m.foldRange95[0].toStringAsFixed(3)}, ${m.foldRange95[1].toStringAsFixed(3)}]';
+
+    String fmtTest(double v, [List<double>? ci95]) {
+      if (ci95 == null || ci95.length != 2) return v.toStringAsFixed(4);
+      return '${v.toStringAsFixed(4)} [${ci95[0].toStringAsFixed(3)}, ${ci95[1].toStringAsFixed(3)}]';
+    }
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -426,11 +432,41 @@ class _InternalModeBlock extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          _MetricRow('ROC-AUC', fmtCv(rep.rocAuc), t61.rocAuc.toStringAsFixed(4), strings),
-          _MetricRow('PR-AUC', fmtCv(rep.prAuc), t61.prAuc.toStringAsFixed(4), strings),
-          _MetricRow('Brier', fmtCv(rep.brier), t61.brier.toStringAsFixed(4), strings),
-          _MetricRow('10-Bin ECE', fmtCv(rep.ece10Bin), t61.ece10Bin.toStringAsFixed(4), strings),
-          _MetricRow('Log-Loss', fmtCv(rep.logLoss), t61.logLoss.toStringAsFixed(4), strings),
+          _MetricRow(
+            'ROC-AUC',
+            nested != null ? fmtCv(nested.rocAuc) : null,
+            fmtCv(rep.rocAuc),
+            fmtTest(t61.rocAuc, t61.rocAucCi95),
+            strings,
+          ),
+          _MetricRow(
+            'AP (PR-AUC)',
+            nested != null ? fmtCv(nested.averagePrecision ?? nested.prAuc) : null,
+            fmtCv(rep.averagePrecision ?? rep.prAuc),
+            fmtTest(t61.averagePrecision ?? t61.prAuc),
+            strings,
+          ),
+          _MetricRow(
+            'Brier',
+            nested != null ? fmtCv(nested.brier) : null,
+            fmtCv(rep.brier),
+            fmtTest(t61.brier, t61.brierCi95),
+            strings,
+          ),
+          _MetricRow(
+            '10-Bin ECE',
+            nested != null ? fmtCv(nested.ece10Bin) : null,
+            fmtCv(rep.ece10Bin),
+            t61.ece10Bin.toStringAsFixed(4),
+            strings,
+          ),
+          _MetricRow(
+            'Log-Loss',
+            nested != null ? fmtCv(nested.logLoss) : null,
+            fmtCv(rep.logLoss),
+            t61.logLoss.toStringAsFixed(4),
+            strings,
+          ),
         ],
       ),
     );
@@ -438,9 +474,16 @@ class _InternalModeBlock extends StatelessWidget {
 }
 
 class _MetricRow extends StatelessWidget {
-  const _MetricRow(this.name, this.cvText, this.testText, this.strings);
+  const _MetricRow(
+    this.name,
+    this.nestedText,
+    this.cvText,
+    this.testText,
+    this.strings,
+  );
 
   final String name;
+  final String? nestedText;
   final String cvText;
   final String testText;
   final AppStrings strings;
@@ -449,13 +492,18 @@ class _MetricRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = BioVantaPalette.of(context);
     final theme = Theme.of(context);
+    final lines = <String>[
+      if (nestedText != null) '${strings.s('labNestedCvCol')}: $nestedText',
+      '${strings.s('labRepCvCol')}: $cvText',
+      '${strings.s('labTest61Col')}: $testText',
+    ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 78,
+            width: 82,
             child: Text(
               name,
               style: theme.textTheme.labelSmall?.copyWith(
@@ -468,7 +516,7 @@ class _MetricRow extends StatelessWidget {
             child: Directionality(
               textDirection: TextDirection.ltr,
               child: Text(
-                '${strings.s('labRepCvCol')}: $cvText\n${strings.s('labTest61Col')}: $testText',
+                lines.join('\n'),
                 style: tabularStyle(
                   theme.textTheme.labelSmall,
                   color: pal.textMuted,
@@ -494,6 +542,9 @@ class _ExternalCohortTile extends StatelessWidget {
   final ExternalCohortMetrics cohort;
   final AppStrings strings;
 
+  String _f4(double? v) => v == null ? 'N/A' : v.toStringAsFixed(4);
+  String _f3(double? v) => v == null ? 'N/A' : v.toStringAsFixed(3);
+
   @override
   Widget build(BuildContext context) {
     final pal = BioVantaPalette.of(context);
@@ -501,6 +552,16 @@ class _ExternalCohortTile extends StatelessWidget {
     final prevPct = '${(cohort.prevalence * 100).toStringAsFixed(1)}%';
     final raw = cohort.raw;
     final clean = cohort.impossibleZerosAsNan;
+    final elig = cohort.formEligible11;
+
+    final detailLines = <String>[
+      '${strings.s('labRawAucEceCol')}: ${_f4(raw.rocAuc)} / ${_f4(raw.ece10Bin)}',
+      '${strings.s('labCleanAucEceCol')}: ${_f4(clean.rocAuc)} / ${_f4(clean.ece10Bin)}',
+      if (elig != null && cohort.nEligible11 != null)
+        '${strings.s('labEligibleAucEceCol')} (${cohort.nEligible11}/${cohort.n}): '
+            '${elig.rocAuc == null ? "N/A" : "${_f4(elig.rocAuc)} / ${_f4(elig.ece10Bin)}"}',
+      '${strings.s('labPredObsCol')}: ${_f3(clean.meanPredProb)} / ${cohort.prevalence.toStringAsFixed(3)}',
+    ];
 
     return Container(
       padding: const EdgeInsets.all(11),
@@ -541,9 +602,7 @@ class _ExternalCohortTile extends StatelessWidget {
           Directionality(
             textDirection: TextDirection.ltr,
             child: Text(
-              '${strings.s('labRawAucEceCol')}: ${raw.rocAuc.toStringAsFixed(4)} / ${raw.ece10Bin.toStringAsFixed(4)}\n'
-              '${strings.s('labCleanAucEceCol')}: ${clean.rocAuc.toStringAsFixed(4)} / ${clean.ece10Bin.toStringAsFixed(4)}\n'
-              '${strings.s('labPredObsCol')}: ${clean.meanPredProb.toStringAsFixed(3)} / ${cohort.prevalence.toStringAsFixed(3)}',
+              detailLines.join('\n'),
               style: tabularStyle(
                 theme.textTheme.labelSmall,
                 color: pal.textMuted,

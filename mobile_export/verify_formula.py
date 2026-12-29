@@ -26,7 +26,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss
 from sklearn.pipeline import Pipeline
 
@@ -37,11 +36,10 @@ sys.path.insert(0, str(ROOT / "notebooks"))
 from common import (  # noqa: E402
     CAT_COLS_FULL,
     CAT_COLS_NON_INVASIVE,
-    NUM_COLS,
-    build_preprocess,
     load_split,
 )
 from heart_risk.engine import HeartRiskEngine  # noqa: E402
+from scripts.ml_common import extract_mode_spec, make_logreg_pipeline  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 MODEL_JSON = HERE / "model.json"
@@ -49,42 +47,6 @@ GOLDEN_JSON = HERE / "golden_cases.json"
 DATA = ROOT / "data" / "heart.csv"
 EXACT_TOL = 1e-12
 REFIT_TOL = 1e-5
-
-
-def extract_mode_spec(mode: str, cat_cols: list[str], pipe: Pipeline) -> dict[str, Any]:
-    """Unwrap a freshly fit sklearn Pipeline into a model.json v2 mode block."""
-    prep = pipe.named_steps["prep"]
-    model = pipe.named_steps["model"]
-    num_pipe = prep.named_transformers_["num"]
-    cat_pipe = prep.named_transformers_["cat"]
-    num_imputer = num_pipe.named_steps["imputer"]
-    scaler = num_pipe.named_steps["scaler"]
-    cat_imputer = cat_pipe.named_steps["imputer"]
-    onehot = cat_pipe.named_steps["onehot"]
-
-    return {
-        "name": mode,
-        "numeric_cols": list(NUM_COLS),
-        "categorical_cols": list(cat_cols),
-        "numeric": {
-            col: {
-                "median": float(num_imputer.statistics_[i]),
-                "mean": float(scaler.mean_[i]),
-                "scale": float(scaler.scale_[i]),
-            }
-            for i, col in enumerate(NUM_COLS)
-        },
-        "categorical": {
-            col: {
-                "mode": float(cat_imputer.statistics_[i]),
-                "categories": [float(c) for c in onehot.categories_[i]],
-            }
-            for i, col in enumerate(cat_cols)
-        },
-        "output_features": [str(n) for n in prep.get_feature_names_out()],
-        "coef": [float(w) for w in np.ravel(model.coef_)],
-        "intercept": float(np.ravel(model.intercept_)[0]),
-    }
 
 
 def verify_mode(
@@ -106,13 +68,13 @@ def verify_mode(
     file_add_errs: list[float] = []
 
     for row in records:
-        res_mem = in_memory_engine.predict(row, mode=mode, validate=False)
+        res_mem = in_memory_engine.predict_research(row, mode=mode)
         in_mem_probs.append(res_mem.probability)
         in_mem_add_errs.append(
             abs((res_mem.intercept + sum(c.delta_z for c in res_mem.contributions)) - res_mem.z)
         )
 
-        res_file = file_engine.predict(row, mode=mode, validate=False)
+        res_file = file_engine.predict_research(row, mode=mode)
         file_probs.append(res_file.probability)
         file_add_errs.append(
             abs((res_file.intercept + sum(c.delta_z for c in res_file.contributions)) - res_file.z)
@@ -166,7 +128,7 @@ def verify_golden_cases(file_engine: HeartRiskEngine) -> bool:
 
     for case in cases:
         mode = case["mode"]
-        res = file_engine.predict(case["input"], mode=mode, validate=False)
+        res = file_engine.predict_research(case["input"], mode=mode)
         max_prob_err = max(max_prob_err, abs(res.probability - float(case["probability"])))
         max_z_err = max(
             max_z_err,
@@ -201,12 +163,7 @@ def main() -> int:
     in_memory_models: dict[str, Any] = {}
     for mode, cat_cols in (("full_13", CAT_COLS_FULL), ("non_invasive_11", CAT_COLS_NON_INVASIVE)):
         c_val = float(file_engine.models[mode]["metadata"]["C"])
-        pipe = Pipeline(
-            [
-                ("prep", build_preprocess(cat_cols)),
-                ("model", LogisticRegression(max_iter=1000, C=c_val)),
-            ]
-        )
+        pipe = make_logreg_pipeline(cat_cols, c_val)
         pipe.fit(X_train, y_train)
         pipes[mode] = pipe
         in_memory_models[mode] = extract_mode_spec(mode, cat_cols, pipe)

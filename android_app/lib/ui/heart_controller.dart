@@ -9,6 +9,8 @@ import '../input_parsing.dart';
 import '../l10n/strings.dart';
 import '../presets.dart';
 
+enum ProfileOrigin { fresh, custom, sample, sampleEdited }
+
 class FieldValidationIssue {
   const FieldValidationIssue(this.errorKey, this.params);
 
@@ -18,29 +20,19 @@ class FieldValidationIssue {
 
 class HeartController extends ChangeNotifier {
   HeartController({HeartModel? initialModel}) : _model = initialModel {
-    ageCtrl = TextEditingController(text: _fmtNum('age', kDefaultInputs['age']!));
-    trestbpsCtrl =
-        TextEditingController(text: _fmtNum('trestbps', kDefaultInputs['trestbps']!));
-    cholCtrl = TextEditingController(text: _fmtNum('chol', kDefaultInputs['chol']!));
-    thalachCtrl =
-        TextEditingController(text: _fmtNum('thalach', kDefaultInputs['thalach']!));
-    oldpeakCtrl =
-        TextEditingController(text: _fmtNum('oldpeak', kDefaultInputs['oldpeak']!));
+    ageCtrl = TextEditingController();
+    trestbpsCtrl = TextEditingController();
+    cholCtrl = TextEditingController();
+    thalachCtrl = TextEditingController();
+    oldpeakCtrl = TextEditingController();
 
-    for (final c in <TextEditingController>[
-      ageCtrl,
-      trestbpsCtrl,
-      cholCtrl,
-      thalachCtrl,
-      oldpeakCtrl,
-    ]) {
-      c.addListener(_onTextChanged);
-    }
+    ageCtrl.addListener(_onAgeChanged);
+    trestbpsCtrl.addListener(_onTrestbpsChanged);
+    cholCtrl.addListener(_onCholChanged);
+    thalachCtrl.addListener(_onThalachChanged);
+    oldpeakCtrl.addListener(_onOldpeakChanged);
 
-    _syncWhatIfFromBaseline();
-    if (_model != null) {
-      recompute();
-    }
+    recompute();
   }
 
   HeartModel? _model;
@@ -52,17 +44,21 @@ class HeartController extends ChangeNotifier {
   late final TextEditingController thalachCtrl;
   late final TextEditingController oldpeakCtrl;
 
-  double _sex = kDefaultInputs['sex']!;
-  double _cp = kDefaultInputs['cp']!;
-  double _fbs = kDefaultInputs['fbs']!;
-  double _restecg = kDefaultInputs['restecg']!;
-  double _exang = kDefaultInputs['exang']!;
-  double _slope = kDefaultInputs['slope']!;
-  double? _ca = kDefaultInputs['ca'];
-  double? _thal = kDefaultInputs['thal'];
+  double? _sex;
+  double? _cp;
+  double? _fbs;
+  double? _restecg;
+  double? _exang;
+  double? _slope;
+  double? _ca;
+  double? _thal;
 
   String _modeChoice = kModeFull13;
   String? _activePresetId;
+  Map<String, double?>? _sampleSnapshot;
+  ProfileOrigin _profileOrigin = ProfileOrigin.fresh;
+  List<String> _editedSampleFields = const <String>[];
+  final Set<String> _touchedFields = <String>{};
   bool _suppressListeners = false;
 
   final Map<String, FieldValidationIssue> _fieldErrors =
@@ -83,19 +79,49 @@ class HeartController extends ChangeNotifier {
   bool get isReady => _model != null;
   String get modeChoice => _modeChoice;
   String? get activePresetId => _activePresetId;
+  ProfileOrigin get profileOrigin => _profileOrigin;
+  List<String> get editedSampleFields =>
+      List<String>.unmodifiable(_editedSampleFields);
 
-  double get sex => _sex;
-  double get cp => _cp;
-  double get fbs => _fbs;
-  double get restecg => _restecg;
-  double get exang => _exang;
-  double get slope => _slope;
+  double? get sex => _sex;
+  double? get cp => _cp;
+  double? get fbs => _fbs;
+  double? get restecg => _restecg;
+  double? get exang => _exang;
+  double? get slope => _slope;
   double? get ca => _ca;
   double? get thal => _thal;
 
   Map<String, FieldValidationIssue> get fieldErrors =>
       Map<String, FieldValidationIssue>.unmodifiable(_fieldErrors);
   bool get hasErrors => _fieldErrors.isNotEmpty;
+
+  bool get hasSyntaxOrRangeErrors => _fieldErrors.values.any(
+        (i) =>
+            i.errorKey != 'errorPleaseEnter' &&
+            i.errorKey != 'errorPleaseSelect',
+      );
+
+  bool get hasActiveInvalidErrors =>
+      hasSyntaxOrRangeErrors || _fieldErrors.keys.any(_touchedFields.contains);
+
+  bool shouldShowInlineError(String col) {
+    final issue = _fieldErrors[col];
+    if (issue == null) return false;
+    if (issue.errorKey != 'errorPleaseEnter' &&
+        issue.errorKey != 'errorPleaseSelect') {
+      return true;
+    }
+    return _touchedFields.contains(col);
+  }
+
+  List<String> get missingRequiredFields => <String>[
+        for (final col in kCore11Cols)
+          if (_fieldErrors[col]?.errorKey == 'errorPleaseEnter' ||
+              _fieldErrors[col]?.errorKey == 'errorPleaseSelect')
+            col,
+      ];
+
   PredictionResult? get result => _result;
 
   bool get isAutoRouted =>
@@ -126,16 +152,21 @@ class HeartController extends ChangeNotifier {
     return val.toStringAsFixed(0);
   }
 
-  void _onTextChanged() {
+  void _onAgeChanged() => _handleTextChange('age');
+  void _onTrestbpsChanged() => _handleTextChange('trestbps');
+  void _onCholChanged() => _handleTextChange('chol');
+  void _onThalachChanged() => _handleTextChange('thalach');
+  void _onOldpeakChanged() => _handleTextChange('oldpeak');
+
+  void _handleTextChange(String col) {
     if (_suppressListeners) return;
-    _activePresetId = null;
+    _touchedFields.add(col);
     recompute();
   }
 
   void setModeChoice(String mode) {
     if (_modeChoice == mode) return;
     _modeChoice = mode;
-    _activePresetId = null;
     if (!_whatIfCustomized) {
       _whatIfMaskInvasive =
           mode == kModeNonInvasive11 || _ca == null || _thal == null;
@@ -143,45 +174,45 @@ class HeartController extends ChangeNotifier {
     recompute();
   }
 
-  void setSex(double v) {
+  void setSex(double? v) {
     _sex = v;
-    _activePresetId = null;
+    _touchedFields.add('sex');
     recompute();
   }
 
-  void setCp(double v) {
+  void setCp(double? v) {
     _cp = v;
-    _activePresetId = null;
+    _touchedFields.add('cp');
     recompute();
   }
 
-  void setFbs(double v) {
+  void setFbs(double? v) {
     _fbs = v;
-    _activePresetId = null;
+    _touchedFields.add('fbs');
     recompute();
   }
 
-  void setRestecg(double v) {
+  void setRestecg(double? v) {
     _restecg = v;
-    _activePresetId = null;
+    _touchedFields.add('restecg');
     recompute();
   }
 
-  void setExang(double v) {
+  void setExang(double? v) {
     _exang = v;
-    _activePresetId = null;
+    _touchedFields.add('exang');
     recompute();
   }
 
-  void setSlope(double v) {
+  void setSlope(double? v) {
     _slope = v;
-    _activePresetId = null;
+    _touchedFields.add('slope');
     recompute();
   }
 
   void setCa(double? v) {
     _ca = v;
-    _activePresetId = null;
+    _touchedFields.add('ca');
     if (!_whatIfCustomized) {
       _whatIfMaskInvasive =
           _modeChoice == kModeNonInvasive11 || _ca == null || _thal == null;
@@ -191,7 +222,7 @@ class HeartController extends ChangeNotifier {
 
   void setThal(double? v) {
     _thal = v;
-    _activePresetId = null;
+    _touchedFields.add('thal');
     if (!_whatIfCustomized) {
       _whatIfMaskInvasive =
           _modeChoice == kModeNonInvasive11 || _ca == null || _thal == null;
@@ -208,18 +239,54 @@ class HeartController extends ChangeNotifier {
       cholCtrl.text = _fmtNum('chol', p['chol']!);
       thalachCtrl.text = _fmtNum('thalach', p['thalach']!);
       oldpeakCtrl.text = _fmtNum('oldpeak', p['oldpeak']!);
-      _sex = p['sex']!;
-      _cp = p['cp']!;
-      _fbs = p['fbs']!;
-      _restecg = p['restecg']!;
-      _exang = p['exang']!;
-      _slope = p['slope']!;
+      _sex = p['sex'];
+      _cp = p['cp'];
+      _fbs = p['fbs'];
+      _restecg = p['restecg'];
+      _exang = p['exang'];
+      _slope = p['slope'];
       _ca = p['ca'];
       _thal = p['thal'];
       _modeChoice = preset.expectedMode;
       _activePresetId = preset.id;
+      _sampleSnapshot = Map<String, double?>.from(p);
+      _profileOrigin = ProfileOrigin.sample;
+      _editedSampleFields = const <String>[];
+      _touchedFields.clear();
       _whatIfCustomized = false;
       _syncWhatIfFromBaseline();
+    } finally {
+      _suppressListeners = false;
+    }
+    recompute();
+  }
+
+  /// Clears all clinical inputs, sample provenance, and derived calculations.
+  void clearProfile() {
+    _suppressListeners = true;
+    try {
+      ageCtrl.clear();
+      trestbpsCtrl.clear();
+      cholCtrl.clear();
+      thalachCtrl.clear();
+      oldpeakCtrl.clear();
+      _sex = null;
+      _cp = null;
+      _fbs = null;
+      _restecg = null;
+      _exang = null;
+      _slope = null;
+      _ca = null;
+      _thal = null;
+      _modeChoice = kModeFull13;
+      _activePresetId = null;
+      _sampleSnapshot = null;
+      _profileOrigin = ProfileOrigin.fresh;
+      _editedSampleFields = const <String>[];
+      _touchedFields.clear();
+      _whatIfCustomized = false;
+      _result = null;
+      _whatIfResult = null;
     } finally {
       _suppressListeners = false;
     }
@@ -233,6 +300,11 @@ class HeartController extends ChangeNotifier {
     double? oldpeak,
     bool? maskInvasive,
   }) {
+    if (hasErrors || _result == null) {
+      _whatIfResult = null;
+      notifyListeners();
+      return;
+    }
     _whatIfCustomized = true;
     if (trestbps != null) _whatIfTrestbps = trestbps;
     if (chol != null) _whatIfChol = chol;
@@ -245,20 +317,35 @@ class HeartController extends ChangeNotifier {
 
   void resetWhatIf() {
     _whatIfCustomized = false;
+    if (hasErrors || _result == null) {
+      _whatIfResult = null;
+      notifyListeners();
+      return;
+    }
     _syncWhatIfFromBaseline();
     _recomputeWhatIfOnly();
     notifyListeners();
   }
 
-  double? _parseField(String col, TextEditingController ctrl) {
+  double? _parseField(
+    String col,
+    TextEditingController ctrl, {
+    required bool isInteger,
+  }) {
     final raw = ctrl.text;
     if (raw.trim().isEmpty) {
       _fieldErrors[col] = FieldValidationIssue('errorPleaseEnter', {'field': col});
       return null;
     }
-    final parsed = parseLocalizedNumber(raw);
+    final parsed = parseLocalizedNumber(raw, allowDecimal: !isInteger);
     if (parsed == null) {
-      _fieldErrors[col] = FieldValidationIssue('errorNotANumber', {'field': col});
+      if (isInteger && parseLocalizedNumber(raw, allowDecimal: true) != null) {
+        _fieldErrors[col] =
+            FieldValidationIssue('errorMustBeInteger', {'field': col});
+      } else {
+        _fieldErrors[col] =
+            FieldValidationIssue('errorNotANumber', {'field': col});
+      }
       return null;
     }
     final b = kNumericBounds[col]!;
@@ -273,65 +360,155 @@ class HeartController extends ChangeNotifier {
     return parsed;
   }
 
+  double? _requireChoice(String col, double? val) {
+    if (val == null) {
+      _fieldErrors[col] =
+          FieldValidationIssue('errorPleaseSelect', {'field': col});
+      return null;
+    }
+    return val;
+  }
+
   void _syncWhatIfFromBaseline() {
     _whatIfTrestbps =
-        (parseLocalizedNumber(trestbpsCtrl.text) ?? kDefaultInputs['trestbps']!)
+        (parseLocalizedNumber(trestbpsCtrl.text, allowDecimal: false) ??
+                kDefaultInputs['trestbps']!)
             .clamp(kNumericBounds['trestbps']!.min, kNumericBounds['trestbps']!.max);
     _whatIfChol =
-        (parseLocalizedNumber(cholCtrl.text) ?? kDefaultInputs['chol']!)
+        (parseLocalizedNumber(cholCtrl.text, allowDecimal: false) ??
+                kDefaultInputs['chol']!)
             .clamp(kNumericBounds['chol']!.min, kNumericBounds['chol']!.max);
     _whatIfThalach =
-        (parseLocalizedNumber(thalachCtrl.text) ?? kDefaultInputs['thalach']!)
+        (parseLocalizedNumber(thalachCtrl.text, allowDecimal: false) ??
+                kDefaultInputs['thalach']!)
             .clamp(kNumericBounds['thalach']!.min, kNumericBounds['thalach']!.max);
     _whatIfOldpeak =
-        (parseLocalizedNumber(oldpeakCtrl.text) ?? kDefaultInputs['oldpeak']!)
+        (parseLocalizedNumber(oldpeakCtrl.text, allowDecimal: true) ??
+                kDefaultInputs['oldpeak']!)
             .clamp(kNumericBounds['oldpeak']!.min, kNumericBounds['oldpeak']!.max);
     _whatIfMaskInvasive =
         _modeChoice == kModeNonInvasive11 || _ca == null || _thal == null;
   }
 
+  void _updateProvenance() {
+    final snap = _sampleSnapshot;
+    if (snap != null) {
+      final current = <String, double?>{
+        'age': parseLocalizedNumber(ageCtrl.text, allowDecimal: false),
+        'sex': _sex,
+        'cp': _cp,
+        'trestbps': parseLocalizedNumber(trestbpsCtrl.text, allowDecimal: false),
+        'chol': parseLocalizedNumber(cholCtrl.text, allowDecimal: false),
+        'fbs': _fbs,
+        'restecg': _restecg,
+        'thalach': parseLocalizedNumber(thalachCtrl.text, allowDecimal: false),
+        'exang': _exang,
+        'oldpeak': parseLocalizedNumber(oldpeakCtrl.text, allowDecimal: true),
+        'slope': _slope,
+        'ca': _ca,
+        'thal': _thal,
+      };
+      final rawTexts = <String, String>{
+        'age': ageCtrl.text.trim(),
+        'trestbps': trestbpsCtrl.text.trim(),
+        'chol': cholCtrl.text.trim(),
+        'thalach': thalachCtrl.text.trim(),
+        'oldpeak': oldpeakCtrl.text.trim(),
+      };
+      final edited = <String>[];
+      for (final col in kAll13Cols) {
+        final orig = snap[col];
+        final cur = current[col];
+        if (rawTexts.containsKey(col)) {
+          if (cur == null || orig == null || (cur - orig).abs() > 1e-9) {
+            edited.add(col);
+          }
+        } else {
+          if (cur != orig) {
+            edited.add(col);
+          }
+        }
+      }
+      _editedSampleFields = edited;
+      _profileOrigin =
+          edited.isEmpty ? ProfileOrigin.sample : ProfileOrigin.sampleEdited;
+      return;
+    }
+
+    _editedSampleFields = const <String>[];
+    final hasAny = ageCtrl.text.trim().isNotEmpty ||
+        trestbpsCtrl.text.trim().isNotEmpty ||
+        cholCtrl.text.trim().isNotEmpty ||
+        thalachCtrl.text.trim().isNotEmpty ||
+        oldpeakCtrl.text.trim().isNotEmpty ||
+        _sex != null ||
+        _cp != null ||
+        _fbs != null ||
+        _restecg != null ||
+        _exang != null ||
+        _slope != null ||
+        _ca != null ||
+        _thal != null;
+    _profileOrigin = hasAny ? ProfileOrigin.custom : ProfileOrigin.fresh;
+  }
+
   Map<String, double?>? _buildCurrentInputs() {
     _fieldErrors.clear();
-    final age = _parseField('age', ageCtrl);
-    final trestbps = _parseField('trestbps', trestbpsCtrl);
-    final chol = _parseField('chol', cholCtrl);
-    final thalach = _parseField('thalach', thalachCtrl);
-    final oldpeak = _parseField('oldpeak', oldpeakCtrl);
+    final age = _parseField('age', ageCtrl, isInteger: true);
+    final trestbps = _parseField('trestbps', trestbpsCtrl, isInteger: true);
+    final chol = _parseField('chol', cholCtrl, isInteger: true);
+    final thalach = _parseField('thalach', thalachCtrl, isInteger: true);
+    final oldpeak = _parseField('oldpeak', oldpeakCtrl, isInteger: false);
+    final sex = _requireChoice('sex', _sex);
+    final cp = _requireChoice('cp', _cp);
+    final fbs = _requireChoice('fbs', _fbs);
+    final restecg = _requireChoice('restecg', _restecg);
+    final exang = _requireChoice('exang', _exang);
+    final slope = _requireChoice('slope', _slope);
     if (_fieldErrors.isNotEmpty) return null;
 
     return <String, double?>{
       'age': age,
-      'sex': _sex,
-      'cp': _cp,
+      'sex': sex,
+      'cp': cp,
       'trestbps': trestbps,
       'chol': chol,
-      'fbs': _fbs,
-      'restecg': _restecg,
+      'fbs': fbs,
+      'restecg': restecg,
       'thalach': thalach,
-      'exang': _exang,
+      'exang': exang,
       'oldpeak': oldpeak,
-      'slope': _slope,
+      'slope': slope,
       'ca': _modeChoice == kModeFull13 ? _ca : null,
       'thal': _modeChoice == kModeFull13 ? _thal : null,
     };
   }
 
   void recompute() {
+    _updateProvenance();
+    final inputs = _buildCurrentInputs();
     final mdl = _model;
     if (mdl == null) {
+      _result = null;
+      _whatIfResult = null;
       notifyListeners();
       return;
     }
-    final inputs = _buildCurrentInputs();
-    if (inputs != null) {
-      final requestedMode =
-          _modeChoice == kModeFull13 ? kModeAuto : kModeNonInvasive11;
-      _result = mdl.predict(inputs, mode: requestedMode, validate: true);
-      if (!_whatIfCustomized) {
-        _syncWhatIfFromBaseline();
-      }
-      _recomputeWhatIfOnly(baselineInputs: inputs);
+    if (inputs == null) {
+      // Invalidate every derived prediction and What-If artifact simultaneously.
+      _result = null;
+      _whatIfResult = null;
+      _whatIfCustomized = false;
+      notifyListeners();
+      return;
     }
+    final requestedMode =
+        _modeChoice == kModeFull13 ? kModeAuto : kModeNonInvasive11;
+    _result = mdl.predict(inputs, mode: requestedMode, validate: true);
+    if (!_whatIfCustomized) {
+      _syncWhatIfFromBaseline();
+    }
+    _recomputeWhatIfOnly(baselineInputs: inputs);
     notifyListeners();
   }
 
@@ -408,16 +585,16 @@ class HeartController extends ChangeNotifier {
 
   @override
   void dispose() {
-    for (final c in <TextEditingController>[
-      ageCtrl,
-      trestbpsCtrl,
-      cholCtrl,
-      thalachCtrl,
-      oldpeakCtrl,
-    ]) {
-      c.removeListener(_onTextChanged);
-      c.dispose();
-    }
+    ageCtrl.removeListener(_onAgeChanged);
+    trestbpsCtrl.removeListener(_onTrestbpsChanged);
+    cholCtrl.removeListener(_onCholChanged);
+    thalachCtrl.removeListener(_onThalachChanged);
+    oldpeakCtrl.removeListener(_onOldpeakChanged);
+    ageCtrl.dispose();
+    trestbpsCtrl.dispose();
+    cholCtrl.dispose();
+    thalachCtrl.dispose();
+    oldpeakCtrl.dispose();
     super.dispose();
   }
 }

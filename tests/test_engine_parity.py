@@ -144,11 +144,11 @@ def test_exact_arithmetic_parity_and_cross_os_refit(mode: str, cat_cols: list[st
     in_mem_probs: list[float] = []
     file_probs: list[float] = []
     for row in X_all.to_dict("records"):
-        res_mem = in_memory_engine.predict(row, mode=mode, validate=False)
+        res_mem = in_memory_engine.predict_research(row, mode=mode)
         in_mem_probs.append(res_mem.probability)
         assert abs((res_mem.intercept + sum(c.delta_z for c in res_mem.contributions)) - res_mem.z) < 1e-12
 
-        res_file = file_engine.predict(row, mode=mode, validate=False)
+        res_file = file_engine.predict_research(row, mode=mode)
         file_probs.append(res_file.probability)
         assert abs((res_file.intercept + sum(c.delta_z for c in res_file.contributions)) - res_file.z) < 1e-12
 
@@ -175,7 +175,8 @@ def test_golden_cases_v2_exact_match() -> None:
     assert modes_seen == {"full_13", "non_invasive_11"}
 
     for case in golden["cases"]:
-        res = engine.predict(case["input"], mode=case["mode"], validate=False)
+        res = engine.predict_research(case["input"], mode=case["mode"])
+        assert res.evaluation_path == "research"
         assert abs(res.probability - float(case["probability"])) < 1e-12
         assert abs(res.z - float(case["z"])) < 1e-12
         assert abs(res.intercept - float(case["intercept"])) < 1e-12

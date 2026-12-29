@@ -31,6 +31,106 @@ class ExplainTab extends StatelessWidget {
     final res = controller.result;
 
     if (res == null) {
+      if (controller.hasActiveInvalidErrors) {
+        return ListView(
+          padding: EdgeInsets.fromLTRB(16, 20, 16, bottomDockPadding),
+          children: [
+            Container(
+              key: const ValueKey('explain_invalid_card'),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: pal.highRisk.withValues(alpha: pal.isDark ? 0.14 : 0.08),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: pal.highRisk.withValues(alpha: 0.45)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.error_outline, color: pal.highRisk, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.s('invalidInputTitle'),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: pal.highRisk,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    s.s('invalidInputExplainBody'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: pal.textPrimary,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final entry in controller.fieldErrors.entries)
+                    if (controller.shouldShowInlineError(entry.key))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '• ${controller.formatIssue(s, entry.value)}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ],
+        );
+      }
+      if (controller.isReady) {
+        return ListView(
+          padding: EdgeInsets.fromLTRB(16, 20, 16, bottomDockPadding),
+          children: [
+            Container(
+              key: const ValueKey('explain_fresh_card'),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: pal.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: pal.borderAccent),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.edit_note_outlined, color: pal.cyan, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.s('freshStartTitle'),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: pal.textPrimary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    s.s('freshStartBody'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: pal.textMuted,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      }
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -296,7 +396,20 @@ class ExplainTab extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   child: Text(
-                    s.s('caveatBody'),
+                    s.sf('caveatBody', {
+                      'ageFull': _signed(
+                        controller.model!.full13.weightFor('num__age'),
+                      ),
+                      'ageNi': _signed(
+                        controller.model!.nonInvasive11.weightFor('num__age'),
+                      ),
+                      'fbs1': _signed(
+                        controller.model!.full13.weightFor('cat__fbs_1.0'),
+                      ),
+                      'cp4': _signed(
+                        controller.model!.full13.weightFor('cat__cp_4.0'),
+                      ),
+                    }),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: pal.textMuted,
                       height: 1.45,

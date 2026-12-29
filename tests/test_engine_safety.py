@@ -21,6 +21,7 @@ from heart_risk import (  # noqa: E402
     ValidationError,
     load_default_engine,
     predict,
+    predict_research,
     sigmoid,
 )
 
@@ -48,15 +49,20 @@ def test_auto_routing_switches_on_missing_ca_or_thal() -> None:
 def test_clinical_false_reassurance_avoided() -> None:
     symptomatic = CLINICAL_PRESETS["high_risk_non_invasive"]["inputs"]
     safe_res = predict(symptomatic, mode="auto")
-    naive_res = predict(symptomatic, mode="full_13")
+    naive_res = predict_research(symptomatic, mode="full_13")
 
+    assert safe_res.evaluation_path == "strict"
     assert safe_res.mode == "non_invasive_11"
     assert safe_res.risk_band == "high"
     assert safe_res.probability >= 0.65
     assert safe_res.probability > naive_res.probability
 
-    # Explicit full_13 mode still mode-imputes when requested explicitly (for parity).
+    # Strict explicit full_13 refuses missing ca/thal; research path documents imputation.
+    with pytest.raises(ValidationError):
+        predict(symptomatic, mode="full_13")
+    assert naive_res.evaluation_path == "research"
     assert naive_res.imputed_cols == ("ca", "thal")
+    assert naive_res.imputation_methods == {"ca": "train_mode", "thal": "train_mode"}
 
     # Real positive Cleveland patient (row 292) where naive healthy-mode imputation
     # drops risk from high (71.4%) below 50% (44.5% -> false negative):
@@ -76,7 +82,7 @@ def test_clinical_false_reassurance_avoided() -> None:
         "thal": None,
     }
     safe_border = predict(row_292_masked, mode="auto")
-    naive_border = predict(row_292_masked, mode="full_13")
+    naive_border = predict_research(row_292_masked, mode="full_13")
     assert safe_border.risk_band == "high"
     assert safe_border.pred_class == 1
     assert naive_border.pred_class == 0
@@ -160,21 +166,29 @@ def test_sigmoid_numerical_stability() -> None:
             sigmoid(bad)  # type: ignore[arg-type]
 
 
-def test_unseen_category_handling_with_validate_false() -> None:
+def test_unseen_category_and_imputation_traceability_in_research_path() -> None:
     engine = load_default_engine()
-    res_full = engine.predict({**DEFAULT_INPUTS, "thal": 5}, mode="full_13", validate=False)
+    res_full = engine.predict_research({**DEFAULT_INPUTS, "thal": 5}, mode="full_13")
+    assert res_full.evaluation_path == "research"
     assert res_full.unseen_cols == ("thal",)
     assert res_full.contribution_map()["thal"] == 0.0
     assert math.isfinite(res_full.probability)
 
-    res_ni = engine.predict(
-        {**DEFAULT_INPUTS, "cp": 9, "ca": None, "thal": None},
+    res_ni = engine.predict_research(
+        {**DEFAULT_INPUTS, "cp": 9, "chol": None, "ca": None, "thal": None},
         mode="auto",
-        validate=False,
     )
     assert res_ni.mode == "non_invasive_11"
     assert res_ni.unseen_cols == ("cp",)
+    assert res_ni.imputed_cols == ("chol",)
+    assert res_ni.imputation_methods == {"chol": "train_median"}
     assert res_ni.contribution_map()["cp"] == 0.0
+
+    with pytest.raises(ValidationError):
+        engine.predict_research({**DEFAULT_INPUTS, "chol": None}, allow_imputation=False)
+
+    with pytest.raises(ValidationError):
+        engine.predict(DEFAULT_INPUTS, mode="auto", validate=False)
 
 
 def test_canonical_defaults_and_presets() -> None:
@@ -218,3 +232,44 @@ def test_runtime_import_isolation_and_app_ast() -> None:
     overlap = imported_roots.intersection(forbidden)
     assert not overlap, f"app.py imports forbidden packages: {sorted(overlap)}"
     assert "joblib.load" not in app_src
+    assert "predict_research" not in app_src
+    assert "validate=False" not in app_src
+
+
+def test_strict_predict_rejects_empty_missing_unknown_and_validate_false() -> None:
+    """RED->GREEN: interactive predict() must reject empty, partial, unknown keys, or validate=False."""
+    with pytest.raises(ValidationError):
+        predict({})
+
+    core_11 = ("age", "trestbps", "chol", "thalach", "oldpeak", "sex", "cp", "fbs", "restecg", "exang", "slope")
+    for col in core_11:
+        missing_key = {k: v for k, v in DEFAULT_INPUTS.items() if k != col}
+        with pytest.raises(ValidationError):
+            predict(missing_key, mode="auto")
+        none_val = {**DEFAULT_INPUTS, col: None}
+        with pytest.raises(ValidationError):
+            predict(none_val, mode="auto")
+
+    with pytest.raises(ValidationError):
+        predict({**DEFAULT_INPUTS, "typo_col": 1}, mode="auto")
+
+    with pytest.raises(ValidationError):
+        predict({**DEFAULT_INPUTS, "ca": None}, mode="full_13")
+
+    with pytest.raises(ValidationError):
+        predict({**DEFAULT_INPUTS, "thal": None}, mode="full_13")
+
+    with pytest.raises(ValidationError):
+        predict(DEFAULT_INPUTS, mode="auto", validate=False)
+
+
+def test_strict_accepts_zero_ca_and_non_invasive_ignores_invasive_fields() -> None:
+    res_zero = predict({**DEFAULT_INPUTS, "ca": 0, "thal": 3}, mode="full_13")
+    assert res_zero.mode == "full_13"
+    assert res_zero.imputed_cols == ()
+    assert res_zero.probability == pytest.approx(0.056116, abs=1e-5)
+
+    res_ni_none = predict({**DEFAULT_INPUTS, "ca": None, "thal": None}, mode="non_invasive_11")
+    res_ni_vals = predict({**DEFAULT_INPUTS, "ca": 3, "thal": 7}, mode="non_invasive_11")
+    assert res_ni_none.probability == pytest.approx(res_ni_vals.probability, abs=1e-12)
+    assert res_ni_none.contributions == res_ni_vals.contributions

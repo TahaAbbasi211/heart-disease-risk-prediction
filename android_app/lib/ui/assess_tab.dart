@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../heart_model.dart';
-import '../input_parsing.dart';
 import '../l10n/strings.dart';
 import '../presets.dart';
 import 'heart_controller.dart';
@@ -38,16 +37,40 @@ class AssessTab extends StatelessWidget {
         cur == 'fa' ? const Locale('en') : const Locale('fa');
   }
 
-  String _bandText(AppStrings s, RiskBand band) {
+  String _fmtThresholdPct(double threshold) {
+    final pct = threshold * 100.0;
+    if ((pct - pct.roundToDouble()).abs() < 1e-6) {
+      return pct.round().toString();
+    }
+    return pct.toStringAsFixed(1);
+  }
+
+  String _bandText(AppStrings s, RiskBand band, HeartModel model) {
+    final lowStr = _fmtThresholdPct(model.lowMax);
+    final modStr = _fmtThresholdPct(model.moderateMax);
     switch (band) {
       case RiskBand.low:
-        return s.s('bandLower');
+        return s.sf('bandLowerRangeFmt', {'low': lowStr});
       case RiskBand.moderate:
-        return s.s('bandModerate');
+        return s.sf('bandModerateRangeFmt', {'low': lowStr, 'mod': modStr});
       case RiskBand.high:
-        return s.s('bandHigher');
+        return s.sf('bandHigherRangeFmt', {'mod': modStr});
     }
   }
+
+  IconData _bandIcon(RiskBand band) {
+    switch (band) {
+      case RiskBand.low:
+        return Icons.check_circle_outline;
+      case RiskBand.moderate:
+        return Icons.warning_amber_rounded;
+      case RiskBand.high:
+        return Icons.priority_high_rounded;
+    }
+  }
+
+  String _signedWeight(double w) =>
+      '${w >= 0 ? '+' : ''}${w.toStringAsFixed(4)}';
 
   @override
   Widget build(BuildContext context) {
@@ -102,8 +125,12 @@ class AssessTab extends StatelessWidget {
 
         // 3. Hero Live Probability & Telemetry Card
         if (result != null)
-          Container(
-            key: const ValueKey('hero_result_card'),
+          Semantics(
+            label:
+                '${s.s('estimatedProbability')} ${(result.probability * 100).toStringAsFixed(1)}%, '
+                '${_bandText(s, result.riskBand, model)}',
+            child: Container(
+              key: const ValueKey('hero_result_card'),
             decoration: BoxDecoration(
               color: pal.surface,
               borderRadius: BorderRadius.circular(20),
@@ -151,15 +178,16 @@ class AssessTab extends StatelessWidget {
                               runSpacing: 6,
                               children: [
                                 _PillBadge(
-                                  label: _bandText(s, result.riskBand),
+                                  label: _bandText(s, result.riskBand, model),
                                   color: pal.colorForBand(result.riskBand),
-                                  dot: true,
+                                  icon: _bandIcon(result.riskBand),
                                 ),
                                 _PillBadge(
                                   label: result.mode == kModeFull13
                                       ? s.s('modeBadgeFull')
                                       : s.s('modeBadgeNi'),
                                   color: pal.cyan,
+                                  icon: Icons.tune_rounded,
                                 ),
                               ],
                             ),
@@ -181,11 +209,35 @@ class AssessTab extends StatelessWidget {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                  child: Text(
-                    s.s('bandNote'),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: pal.textMuted,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        s.sf('resultInterpFmt', {
+                          'mode': result.mode == kModeFull13
+                              ? s.s('modeBadgeFull')
+                              : s.s('modeBadgeNi'),
+                          'omitted': result.mode == kModeFull13
+                              ? s.s('omittedNoteFull')
+                              : s.s('omittedNoteNi'),
+                        }),
+                        key: const ValueKey('hero_interp_text'),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: pal.textPrimary,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        s.sf('bandNote', {
+                          'low': _fmtThresholdPct(model.lowMax),
+                          'mod': _fmtThresholdPct(model.moderateMax),
+                        }),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: pal.textMuted,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Container(
@@ -217,6 +269,121 @@ class AssessTab extends StatelessWidget {
               ],
             ),
           ),
+        )
+        else if (controller.hasActiveInvalidErrors)
+          Container(
+            key: const ValueKey('hero_invalid_card'),
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: pal.highRisk.withValues(alpha: pal.isDark ? 0.14 : 0.08),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: pal.highRisk.withValues(alpha: 0.45)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.error_outline, color: pal.highRisk, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.s('invalidInputTitle'),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: pal.highRisk,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  s.s('fixValidationPrompt'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: pal.textPrimary,
+                  ),
+                ),
+                if (controller.fieldErrors.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  for (final entry in controller.fieldErrors.entries)
+                    if (controller.shouldShowInlineError(entry.key))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          '• ${controller.formatIssue(s, entry.value)}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          )
+        else
+          Container(
+            key: const ValueKey('hero_fresh_card'),
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: pal.surface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: pal.borderAccent),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.edit_note_outlined, color: pal.cyan, size: 22),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.s('freshStartTitle'),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: pal.textPrimary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  s.s('freshStartBody'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: pal.textMuted,
+                    height: 1.4,
+                  ),
+                ),
+                if (controller.missingRequiredFields.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    s.sf('missingRequiredFmt', {
+                      'count': controller.missingRequiredFields.length,
+                      'fields': controller.missingRequiredFields
+                          .map(s.s)
+                          .join(', '),
+                    }),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: pal.cyan,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+        // 3b. Sample Profile Provenance Banner
+        if (controller.activePresetId != null) ...[
+          const SizedBox(height: 12),
+          _SampleProvenanceBanner(
+            controller: controller,
+            strings: s,
+            palette: pal,
+            theme: theme,
+          ),
+        ],
 
         // 4. Clinical Safety Auto-Routing Banner
         if (controller.isAutoRouted) ...[
@@ -237,7 +404,18 @@ class AssessTab extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    s.s('autoRouteBanner'),
+                    s.sf('autoRouteBanner', {
+                      'missing': [
+                        if (controller.ca == null) 'ca',
+                        if (controller.thal == null) 'thal',
+                      ].join(' & '),
+                      'ca0': _signedWeight(
+                        model.full13.weightFor('cat__ca_0.0'),
+                      ),
+                      'thal3': _signedWeight(
+                        model.full13.weightFor('cat__thal_3.0'),
+                      ),
+                    }),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: pal.textPrimary,
                       height: 1.35,
@@ -353,7 +531,20 @@ class AssessTab extends StatelessWidget {
             );
           },
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            key: const ValueKey('btn_clear_profile'),
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              controller.clearProfile();
+            },
+            icon: const Icon(Icons.refresh, size: 17),
+            label: Text(s.s('btnClearProfile')),
+          ),
+        ),
+        const SizedBox(height: 12),
 
         // 6. Mode Selector (Full Clinical 13 vs Non-Invasive 11)
         Text(
@@ -568,12 +759,15 @@ class AssessTab extends StatelessWidget {
     required bool isInteger,
   }) {
     final bounds = kNumericBounds[col]!;
-    final issue = controller.fieldErrors[col];
+    final showErr = controller.shouldShowInlineError(col);
+    final issue = showErr ? controller.fieldErrors[col] : null;
     return TextField(
       key: ValueKey('field_$col'),
       controller: ctrl,
-      keyboardType: TextInputType.numberWithOptions(decimal: !isInteger),
-      inputFormatters: [FilteringTextInputFormatter.allow(kDigitsAnyScript)],
+      keyboardType: TextInputType.numberWithOptions(
+        signed: true,
+        decimal: !isInteger,
+      ),
       style: tabularStyle(
         Theme.of(context).textTheme.bodyLarge,
         color: pal.textPrimary,
@@ -595,17 +789,27 @@ class AssessTab extends StatelessWidget {
     BioVantaPalette pal, {
     required String col,
     required List<({String key, double code})> options,
-    required double value,
+    required double? value,
     required ValueChanged<double> onChanged,
   }) {
-    final effective =
-        options.any((o) => o.code == value) ? value : options.first.code;
+    final double? effective =
+        value != null && options.any((o) => o.code == value) ? value : null;
+    final showErr = controller.shouldShowInlineError(col);
+    final issue = showErr ? controller.fieldErrors[col] : null;
     return InputDecorator(
-      decoration: InputDecoration(labelText: s.s(col)),
+      decoration: InputDecoration(
+        labelText: s.s(col),
+        errorText: issue == null ? null : controller.formatIssue(s, issue),
+      ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<double>(
           key: ValueKey('field_$col'),
           value: effective,
+          hint: Text(
+            s.s('selectHint'),
+            style: TextStyle(color: pal.textMuted),
+            overflow: TextOverflow.ellipsis,
+          ),
           isExpanded: true,
           isDense: true,
           dropdownColor: pal.elevated,
@@ -836,12 +1040,12 @@ class _PillBadge extends StatelessWidget {
   const _PillBadge({
     required this.label,
     required this.color,
-    this.dot = false,
+    this.icon,
   });
 
   final String label;
   final Color color;
-  final bool dot;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -855,12 +1059,8 @@ class _PillBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (dot) ...[
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: color),
             const SizedBox(width: 5),
           ],
           Flexible(
@@ -970,6 +1170,69 @@ class _InputGroupCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class _SampleProvenanceBanner extends StatelessWidget {
+  const _SampleProvenanceBanner({
+    required this.controller,
+    required this.strings,
+    required this.palette,
+    required this.theme,
+  });
+
+  final HeartController controller;
+  final AppStrings strings;
+  final BioVantaPalette palette;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final preset = kClinicalPresets
+        .where((p) => p.id == controller.activePresetId)
+        .firstOrNull;
+    if (preset == null) return const SizedBox.shrink();
+
+    final label = strings.s(preset.labelKey);
+    final edited = controller.editedSampleFields;
+    final text = edited.isEmpty
+        ? strings.sf('sampleBannerClean', {'label': label})
+        : strings.sf('sampleBannerEdited', {
+            'label': label,
+            'edited': edited.map(strings.s).join(', '),
+          });
+    final color =
+        edited.isEmpty ? palette.cyan : palette.moderateRisk;
+
+    return Container(
+      key: const ValueKey('banner_sample_provenance'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: palette.isDark ? 0.13 : 0.09),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            edited.isEmpty ? Icons.science_outlined : Icons.edit_outlined,
+            size: 18,
+            color: color,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: palette.textPrimary,
+                height: 1.35,
+              ),
+            ),
+          ),
         ],
       ),
     );

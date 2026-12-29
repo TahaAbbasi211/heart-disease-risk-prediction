@@ -1,9 +1,12 @@
 """Zero-ML-dependency dual-mode heart disease risk inference package."""
 
 from .engine import (
+    ALL_13_COLS,
+    CORE_11_COLS,
     DEFAULT_MODEL_PATH,
     EXPECTED_FORMAT,
     EXPECTED_SCHEMA_VERSION,
+    INVASIVE_2_COLS,
     MODEL_KEYS,
     VALID_MODES,
     FeatureContribution,
@@ -13,6 +16,7 @@ from .engine import (
     classify_risk_band,
     load_default_engine,
     predict,
+    predict_research,
     sigmoid,
 )
 from .presets import (
@@ -23,14 +27,17 @@ from .presets import (
 )
 
 __all__ = [
+    "ALL_13_COLS",
     "CATEGORICAL_CODES",
     "CLINICAL_PRESETS",
+    "CORE_11_COLS",
     "DEFAULT_INPUTS",
     "DEFAULT_MODEL_PATH",
     "EXPECTED_FORMAT",
     "EXPECTED_SCHEMA_VERSION",
     "FeatureContribution",
     "HeartRiskEngine",
+    "INVASIVE_2_COLS",
     "MODEL_KEYS",
     "NUMERIC_BOUNDS",
     "PredictionResult",
@@ -39,5 +46,6 @@ __all__ = [
     "classify_risk_band",
     "load_default_engine",
     "predict",
+    "predict_research",
     "sigmoid",
 ]

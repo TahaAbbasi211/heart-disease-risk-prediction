@@ -7,20 +7,28 @@
 //     Persian      ۰ ۱ ۲ ۳ ۴ ۵ ۶ ۷ ۸ ۹   U+06F0..U+06F9
 //     Arabic-Indic ٠ ١ ٢ ٣ ٤ ٥ ٦ ٧ ٨ ٩   U+0660..U+0669
 //
-// `double.tryParse("۱۲")` returns null, so without this conversion a Persian
-// user typing "۵۵" would see "must be a number". This file fixes that.
-//
-// It also handles the decimal separators used in the region:
-//   * the Arabic decimal separator ٫ (U+066B)
-//   * the comma, which is the decimal mark in Persian convention ("۱,۵")
-//
-// Everything here is plain, dependency-free Dart so it can be unit tested
-// without a widget or a device.
+// Policy (documented and tested):
+//   * Digit normalization maps Persian (U+06F0-U+06F9) and Arabic-Indic
+//     (U+0660-U+0669) digits to ASCII 0-9, Arabic decimal separator ٫ (U+066B)
+//     to '.', and Unicode minus − (U+2212) to '-'. No characters are silently
+//     stripped.
+//   * Thousands separators are REJECTED: clinical inputs here are bounded
+//     below 600, and ',' is the Persian decimal mark. Multiple separators
+//     ("1,2,3", "1.2.3", "1,234.5") or Arabic thousands separators ٬ (U+066C)
+//     return null rather than stripping separators into another number.
+//   * Integer vs decimal policy: integer fields (age, trestbps, chol, thalach)
+//     pass `allowDecimal: false` and accept only whole numbers (`^[+-]?\d+$`).
+//     Decimal fields (oldpeak) pass `allowDecimal: true` and accept at most one
+//     decimal mark ('.', ٫, or a single ',').
+//   * Negative numbers parse as negative doubles so physiological bounds
+//     reject them cleanly instead of stripping '-' into a positive value.
+//   * Transient in-typing validation (`isPlausibleNumberInput`) is strictly
+//     separated from final strict parsing (`parseLocalizedNumber`).
 
-/// Converts Persian (U+06F0-U+06F9) and Arabic-Indic (U+0660-U+0669) digits to
-/// Latin 0-9, and the Arabic decimal separator to '.'.
-///
-/// Any other character is left untouched.
+/// Converts Persian (U+06F0-U+06F9) and Arabic-Indic (U+0660-U+0669) digits
+/// to Latin 0-9, the Arabic decimal separator ٫ (U+066B) to '.', and Unicode
+/// minus − (U+2212) to '-'. Any other character (including letters and ٬) is
+/// preserved verbatim so invalid input is rejected rather than silently mutated.
 String normalizeDigits(String input) {
   final buffer = StringBuffer();
   for (final rune in input.runes) {
@@ -33,10 +41,9 @@ String normalizeDigits(String input) {
     } else if (rune == 0x066B) {
       // Arabic decimal separator ٫ -> '.'
       buffer.write('.');
-    } else if (rune == 0x066C) {
-      // Arabic thousands separator ٬ -> ignore it
-      // (it is a grouping mark and carries no numeric value).
-      continue;
+    } else if (rune == 0x2212) {
+      // Unicode minus − -> '-'
+      buffer.write('-');
     } else {
       buffer.writeCharCode(rune);
     }
@@ -44,62 +51,58 @@ String normalizeDigits(String input) {
   return buffer.toString();
 }
 
-/// Parses a number typed by the user, accepting Latin, Persian and Arabic
-/// digits, and both '.' and ',' as the decimal separator.
-///
-/// Returns `null` when the text is empty or is not a valid single number.
-///
-/// Rules, in order:
-///   1. trim surrounding whitespace
-///   2. convert Persian/Arabic digits and the Arabic decimal separator
-///   3. if there is no '.' and exactly one ',', treat that ',' as the decimal
-///      point ("1,5" -> 1.5). With several commas ("1,234,567") the number is
-///      left alone and parsed as a plain integer, which is the safest reading.
-///   4. reject anything that is not a finite number
-double? parseLocalizedNumber(String s) {
-  // 1. trim
-  var text = s.trim();
-  if (text.isEmpty) return null;
+final RegExp _strictIntegerRe = RegExp(r'^[+-]?\d+$');
+final RegExp _strictDecimalRe = RegExp(r'^[+-]?\d+(?:\.\d+)?$');
 
-  // 2. normalize digits and the Arabic decimal separator
-  text = normalizeDigits(text);
+/// Strictly parses a localized clinical number without deleting invalid tokens.
+///
+/// When [allowDecimal] is `false`, only integer syntax is accepted.
+/// When [allowDecimal] is `true`, at most one decimal separator ('.' or ',')
+/// may appear with digits on both sides (or no separator at all). Multiple
+/// separators, mixed separators, thousands grouping marks (e.g. U+066C),
+/// scientific notation, and stray letters return `null`.
+double? parseLocalizedNumber(String s, {bool allowDecimal = true}) {
+  final trimmed = s.trim();
+  if (trimmed.isEmpty) return null;
 
-  // 3. comma as the decimal point, only when it is unambiguous
-  final commaCount = ','.allMatches(text).length;
-  if (!text.contains('.') && commaCount == 1) {
-    text = text.replaceFirst(',', '.');
-  } else {
-    // Remove thousands separators, but only when they are not being used as
-    // the decimal mark: "1,234" stays 1234.
-    text = text.replaceAll(',', '');
+  var text = normalizeDigits(trimmed);
+
+  if (!allowDecimal) {
+    if (!_strictIntegerRe.hasMatch(text)) return null;
+    final value = double.tryParse(text);
+    if (value == null || !value.isFinite) return null;
+    return value;
   }
 
-  // 4. parse
+  final dotCount = '.'.allMatches(text).length;
+  final commaCount = ','.allMatches(text).length;
+  if (dotCount + commaCount > 1) return null;
+  if (commaCount == 1) {
+    text = text.replaceFirst(',', '.');
+  }
+
+  if (!_strictDecimalRe.hasMatch(text)) return null;
+
   final value = double.tryParse(text);
   if (value == null || !value.isFinite) return null;
   return value;
 }
 
-/// The characters the numeric text fields may contain: digits in all three
-/// scripts, plus the three decimal separators people actually type.
-///
-/// Use this with [FilteringTextInputFormatter.allow]. A pattern that allowed
-/// only `[0-9]` would silently *delete* Persian digits as the user typed them,
-/// which is exactly the bug this avoids.
-///
-/// (The pattern uses `\uXXXX` escapes; Dart's RegExp engine understands them.)
-final RegExp kDigitsAnyScript =
-    RegExp(r'[0-9\u06F0-\u06F9\u0660-\u0669.,\u066B]');
-
-/// Whether [s] is an acceptable *complete* number while typing: digits in any
-/// script with at most one decimal separator.
-///
-/// The formatter above blocks stray letters, and this is the stricter check
-/// used by the tests.
+/// Partial in-progress numeric pattern allowed while the user is still typing
+/// (e.g. empty string, trailing decimal mark like "1.", "1,", "۱٫", or "-").
 final RegExp kLocalizedNumberInput = RegExp(
-  r'^[0-9\u06F0-\u06F9\u0660-\u0669]*[.,\u066B]?[0-9\u06F0-\u06F9\u0660-\u0669]*$',
+  r'^[-+\u2212]?[0-9\u06F0-\u06F9\u0660-\u0669]*(?:[.,\u066B][0-9\u06F0-\u06F9\u0660-\u0669]*)?$',
 );
 
-/// Whether [s] is an acceptable partial number while typing.
-bool isPlausibleNumberInput(String s) =>
-    s.isEmpty || kLocalizedNumberInput.hasMatch(s);
+final RegExp kLocalizedIntegerInput = RegExp(
+  r'^[-+\u2212]?[0-9\u06F0-\u06F9\u0660-\u0669]*$',
+);
+
+/// Whether [s] is an acceptable transient partial number while typing.
+/// Separate from [parseLocalizedNumber], which validates final complete input.
+bool isPlausibleNumberInput(String s, {bool allowDecimal = true}) {
+  if (s.isEmpty) return true;
+  return allowDecimal
+      ? kLocalizedNumberInput.hasMatch(s)
+      : kLocalizedIntegerInput.hasMatch(s);
+}

@@ -135,8 +135,17 @@ void main() {
       await tester.pumpWidget(HeartRiskApp(model: model));
       await tester.pumpAndSettle();
 
+      // Fresh launch shows brand & fresh prompt without personal risk percentage
       expect(find.text('BIOVANTA · HEART'), findsOneWidget);
-      expect(find.text('5.6%'), findsOneWidget);
+      expect(find.byKey(const ValueKey('hero_fresh_card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('hero_result_card')), findsNothing);
+
+      // Explicitly load Low-Risk preset to render a deterministic Latin percentage
+      await tester.tap(find.byKey(const ValueKey('preset_low_risk')));
+      await tester.pumpAndSettle();
+      final lowProb = model.predict(kClinicalPresets.first.inputs).probability;
+      final lowPct = '${(lowProb * 100).toStringAsFixed(1)}%';
+      expect(find.text(lowPct), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('btn_lang_toggle')));
       await tester.pumpAndSettle();
@@ -144,7 +153,7 @@ void main() {
       final faCtx = tester.element(find.byKey(const ValueKey('hero_result_card')));
       expect(Localizations.localeOf(faCtx).languageCode, 'fa');
       expect(Directionality.of(faCtx), TextDirection.rtl);
-      expect(find.text('5.6%'), findsOneWidget);
+      expect(find.text(lowPct), findsOneWidget);
 
       // Persian-digit numeric entry updates live without error and keeps Latin % digits
       final ageField = find.byKey(const ValueKey('field_age'));

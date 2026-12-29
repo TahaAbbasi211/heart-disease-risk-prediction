@@ -80,7 +80,8 @@ void main() {
       final mode = c['mode'] as String;
       modesSeen.add(mode);
 
-      final res = model.predict(inputOf(c), mode: mode, validate: false);
+      final res = model.predictResearch(inputOf(c), mode: mode);
+      expect(res.evaluationPath, 'research');
       final expProb = (c['probability'] as num).toDouble();
       final expZ = (c['z'] as num).toDouble();
       final expIntercept = (c['intercept'] as num).toDouble();
@@ -138,12 +139,22 @@ void main() {
       'thal': null,
     };
     final safeRes = model.predict(row292Masked, mode: kModeAuto);
-    final naiveRes = model.predict(row292Masked, mode: kModeFull13);
+    final naiveRes = model.predictResearch(row292Masked, mode: kModeFull13);
+    expect(safeRes.evaluationPath, 'strict');
     expect(safeRes.mode, kModeNonInvasive11);
     expect(safeRes.riskBand, RiskBand.high);
     expect(safeRes.predClass, 1);
+    expect(naiveRes.evaluationPath, 'research');
     expect(naiveRes.predClass, 0);
     expect(naiveRes.imputedCols, equals(<String>['ca', 'thal']));
+    expect(
+      naiveRes.imputationMethods,
+      equals(<String, String>{'ca': 'train_mode', 'thal': 'train_mode'}),
+    );
+    expect(
+      () => model.predict(row292Masked, mode: kModeFull13),
+      throwsA(isA<HeartValidationException>()),
+    );
   });
 
   test('validate:true rejects NaN, Infinity, out-of-bounds, and invalid categoricals', () {
@@ -184,23 +195,54 @@ void main() {
     );
   });
 
-  test('validate:false supports unseen category parity with sklearn handle_unknown=ignore', () {
-    final resFull = model.predict(
+  test('predictResearch supports unseen category and documented imputation parity', () {
+    final resFull = model.predictResearch(
       {...kDefaultInputs, 'thal': 5.0},
       mode: kModeFull13,
-      validate: false,
     );
+    expect(resFull.evaluationPath, 'research');
     expect(resFull.unseenCols, equals(<String>['thal']));
     expect(resFull.contributionMap()['thal'], 0.0);
 
-    final resNi = model.predict(
-      {...kDefaultInputs, 'cp': 9.0, 'ca': null, 'thal': null},
+    final resNi = model.predictResearch(
+      {...kDefaultInputs, 'cp': 9.0, 'chol': null, 'ca': null, 'thal': null},
       mode: kModeAuto,
-      validate: false,
     );
     expect(resNi.mode, kModeNonInvasive11);
     expect(resNi.unseenCols, equals(<String>['cp']));
+    expect(resNi.imputedCols, equals(<String>['chol']));
+    expect(resNi.imputationMethods, equals(<String, String>{'chol': 'train_median'}));
     expect(resNi.contributionMap()['cp'], 0.0);
+  });
+
+  test('strict non_invasive_11 ignores valid ca/thal and accepts zero ca=0', () {
+    final resZero = model.predict(kDefaultInputs, mode: kModeFull13);
+    expect(resZero.probability, closeTo(0.056116, 1e-5));
+    expect(resZero.imputedCols, isEmpty);
+
+    final niNull = model.predict(
+      {...kDefaultInputs, 'ca': null, 'thal': null},
+      mode: kModeNonInvasive11,
+    );
+    final niExplicit = model.predict(
+      {...kDefaultInputs, 'ca': 3.0, 'thal': 7.0},
+      mode: kModeNonInvasive11,
+    );
+    expect(niNull.probability, closeTo(niExplicit.probability, 1e-12));
+  });
+
+  test('UI files never call predictResearch or validate: false', () {
+    for (final path in const [
+      'lib/ui/heart_controller.dart',
+      'lib/ui/assess_tab.dart',
+      'lib/ui/explain_tab.dart',
+      'lib/ui/lab_info_tab.dart',
+      'lib/ui/instrument_shell.dart',
+    ]) {
+      final src = File(path).readAsStringSync();
+      expect(src.contains('predictResearch'), isFalse, reason: path);
+      expect(src.contains('validate: false'), isFalse, reason: path);
+    }
   });
 
   test('risk_bands thresholds are read from JSON and validated', () {
@@ -242,5 +284,159 @@ void main() {
       expect(res.mode, preset.expectedMode, reason: preset.id);
       expect(res.riskBand, preset.expectedBand, reason: preset.id);
     }
+  });
+
+  test('strict predict rejects empty, missing core-11, unknown keys, partial full_13, and validate:false', () {
+    expect(
+      () => model.predict(const <String, double?>{}),
+      throwsA(isA<HeartValidationException>()),
+    );
+
+    const core11 = <String>[
+      'age',
+      'trestbps',
+      'chol',
+      'thalach',
+      'oldpeak',
+      'sex',
+      'cp',
+      'fbs',
+      'restecg',
+      'exang',
+      'slope',
+    ];
+    for (final col in core11) {
+      final missing = Map<String, double?>.from(kDefaultInputs)..remove(col);
+      expect(
+        () => model.predict(missing, mode: kModeAuto),
+        throwsA(isA<HeartValidationException>()),
+        reason: 'Missing key $col must throw',
+      );
+      final withNull = Map<String, double?>.from(kDefaultInputs)..[col] = null;
+      expect(
+        () => model.predict(withNull, mode: kModeAuto),
+        throwsA(isA<HeartValidationException>()),
+        reason: 'Null $col must throw',
+      );
+    }
+
+    expect(
+      () => model.predict({...kDefaultInputs, 'unknown_col': 1.0}),
+      throwsA(isA<HeartValidationException>()),
+    );
+
+    expect(
+      () => model.predict({...kDefaultInputs, 'ca': null}, mode: kModeFull13),
+      throwsA(isA<HeartValidationException>()),
+    );
+
+    expect(
+      () => model.predict(kDefaultInputs, mode: kModeAuto, validate: false),
+      throwsA(isA<HeartValidationException>()),
+    );
+  });
+
+  test('rejects swapped equal-length output_features, invalid mode category, and non-finite coef', () {
+    Map<String, dynamic> loadMutated() => jsonDecode(
+          File('assets/model.json').readAsStringSync(),
+        ) as Map<String, dynamic>;
+
+    // 1. Missing risk_bands
+    final noBands = loadMutated()..remove('risk_bands');
+    expect(
+      () => HeartModel.fromJson(noBands),
+      throwsA(isA<HeartValidationException>()),
+    );
+
+    // 2. Equal-length swap cat__sex_0.0 <-> cat__fbs_0.0
+    final swapped = loadMutated();
+    final feats = (swapped['models']['full_13']['output_features'] as List).cast<String>();
+    final iSex = feats.indexOf('cat__sex_0.0');
+    final iFbs = feats.indexOf('cat__fbs_0.0');
+    expect(feats[iSex].length, feats[iFbs].length);
+    final tmp = feats[iSex];
+    feats[iSex] = feats[iFbs];
+    feats[iFbs] = tmp;
+    expect(
+      () => HeartModel.fromJson(swapped),
+      throwsA(isA<HeartValidationException>()),
+    );
+
+    // 3. Equal-length swap cat__cp_1.0 <-> cat__cp_2.0
+    final swappedCp = loadMutated();
+    final featsCp = (swappedCp['models']['full_13']['output_features'] as List).cast<String>();
+    final iCp1 = featsCp.indexOf('cat__cp_1.0');
+    final iCp2 = featsCp.indexOf('cat__cp_2.0');
+    final tmpCp = featsCp[iCp1];
+    featsCp[iCp1] = featsCp[iCp2];
+    featsCp[iCp2] = tmpCp;
+    expect(
+      () => HeartModel.fromJson(swappedCp),
+      throwsA(isA<HeartValidationException>()),
+    );
+
+    // 4. Categorical mode not in categories
+    final badMode = loadMutated();
+    (badMode['models']['full_13']['categorical']['thal'] as Map<String, dynamic>)['mode'] = 99.0;
+    expect(
+      () => HeartModel.fromJson(badMode),
+      throwsA(isA<HeartValidationException>()),
+    );
+
+    // 5. Duplicate numeric_cols / non-finite coef
+    final badCoef = loadMutated();
+    (badCoef['models']['full_13']['coef'] as List)[0] = double.nan;
+    expect(
+      () => HeartModel.fromJson(badCoef),
+      throwsA(isA<HeartValidationException>()),
+    );
+  });
+
+  test('classifyRiskBand enforces exact half-open boundaries across threshold sets', () {
+    for (final pair in const [(0.35, 0.65), (0.25, 0.75)]) {
+      final low = pair.$1;
+      final mod = pair.$2;
+      expect(classifyRiskBand(low - 1e-9, lowMax: low, moderateMax: mod), RiskBand.low);
+      expect(classifyRiskBand(low, lowMax: low, moderateMax: mod), RiskBand.moderate);
+      expect(classifyRiskBand(mod - 1e-9, lowMax: low, moderateMax: mod), RiskBand.moderate);
+      expect(classifyRiskBand(mod, lowMax: low, moderateMax: mod), RiskBand.high);
+    }
+  });
+
+  test('LinearModeSpec.weightFor returns exact weights and throws on unknown features', () {
+    for (final feat in const ['num__age', 'cat__ca_0.0', 'cat__thal_3.0', 'cat__fbs_1.0', 'cat__cp_4.0']) {
+      final idx = model.full13.outputFeatures.indexOf(feat);
+      expect(model.full13.weightFor(feat), closeTo(model.full13.coef[idx], 1e-12));
+    }
+    final niAgeIdx = model.nonInvasive11.outputFeatures.indexOf('num__age');
+    expect(
+      model.nonInvasive11.weightFor('num__age'),
+      closeTo(model.nonInvasive11.coef[niAgeIdx], 1e-12),
+    );
+    expect(
+      () => model.nonInvasive11.weightFor('cat__ca_0.0'),
+      throwsA(isA<HeartValidationException>()),
+    );
+  });
+
+  test('Stage 6 metadata parses nested 10x5 CV, AP, test_61 CI, and nullable form_eligible_11', () {
+    final fullMeta = model.full13.metadata!;
+    expect(fullMeta.cv10x5Nested, isNotNull);
+    expect(fullMeta.cv10x5Nested!.rocAuc.mean, inInclusiveRange(0.85, 0.95));
+    expect(fullMeta.test61.averagePrecision, closeTo(fullMeta.test61.prAuc, 1e-12));
+    expect(fullMeta.test61.rocAucCi95, isNotNull);
+    expect(fullMeta.test61.rocAucCi95!.length, 2);
+
+    final ext = model.externalValidation!;
+    final swz = ext.cohorts['switzerland']!;
+    expect(swz.nEligible11, 0);
+    expect(swz.formEligible11, isNotNull);
+    expect(swz.formEligible11!.n, 0);
+    expect(swz.formEligible11!.rocAuc, isNull);
+    expect(swz.formEligible11!.meanPredProb, isNull);
+
+    final hun = ext.cohorts['hungarian']!;
+    expect(hun.nEligible11, 94);
+    expect(hun.formEligible11?.rocAuc, isNotNull);
   });
 }

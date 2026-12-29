@@ -5,10 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify-and-test:
-    name: Python CI
+    name: Python CI (Offline)
     runs-on: ubuntu-latest
 
     steps:
@@ -23,18 +24,20 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
           pip install -r requirements-dev.txt
 
       - name: Verify zero-ML runtime import isolation
         run: |
-          python -c "import sys; from heart_risk import DEFAULT_INPUTS, predict; res = predict(DEFAULT_INPUTS); bad = [m for m in ('sklearn', 'joblib', 'shap', 'matplotlib', 'seaborn', 'scipy', 'numpy', 'pandas') if any(k == m or k.startswith(m + '.') for k in sys.modules)]; assert not bad, bad; print('Runtime isolation OK:', round(res.probability, 6))"
+          python -c "import sys; import app; from heart_risk import DEFAULT_INPUTS, predict; res = predict(DEFAULT_INPUTS); banned = ('scripts', 'sklearn', 'joblib', 'shap', 'matplotlib', 'seaborn', 'scipy', 'numpy', 'pandas'); bad = [m for m in banned if any(k == m or k.startswith(m + '.') for k in sys.modules)]; assert not bad, bad; print('Runtime isolation OK:', round(res.probability, 6))"
+
+      - name: Verify mobile asset byte parity
+        run: python mobile_export/sync_mobile_assets.py --check
 
       - name: Verify dual-mode formula parity against sklearn
         run: python mobile_export/verify_formula.py
 
-      - name: Run pytest suite
-        run: pytest -v
+      - name: Run offline pytest suite
+        run: python -m pytest -v
 
   flutter-ci:
     name: Flutter CI
@@ -62,3 +65,30 @@ jobs:
 
       - name: Run Flutter tests
         run: flutter test
+
+  external-evaluation:
+    name: Full UCI Evaluation & Export Pipeline
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run full external evaluation, export & parity verification
+        run: |
+          python scripts/evaluate_heart.py
+          python mobile_export/export_model.py
+          python mobile_export/sync_mobile_assets.py --check
+          python mobile_export/verify_formula.py
+          python -m pytest -v

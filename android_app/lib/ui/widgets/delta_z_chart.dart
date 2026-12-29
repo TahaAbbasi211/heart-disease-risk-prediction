@@ -38,13 +38,21 @@ class DeltaZChart extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Scale & color legend
+        // Scale & non-color directional legend
         Wrap(
           spacing: 12,
           runSpacing: 6,
           children: [
-            _LegendDot(color: pal.highRisk, label: s.s('dirRisk')),
-            _LegendDot(color: pal.lowRisk, label: s.s('dirProtective')),
+            _LegendDot(
+              color: pal.highRisk,
+              label: s.s('dirRisk'),
+              icon: Icons.arrow_upward_rounded,
+            ),
+            _LegendDot(
+              color: pal.lowRisk,
+              label: s.s('dirProtective'),
+              icon: Icons.arrow_downward_rounded,
+            ),
           ],
         ),
         const SizedBox(height: 10),
@@ -97,10 +105,15 @@ class DeltaZChart extends StatelessWidget {
 }
 
 class _LegendDot extends StatelessWidget {
-  const _LegendDot({required this.color, required this.label});
+  const _LegendDot({
+    required this.color,
+    required this.label,
+    required this.icon,
+  });
 
   final Color color;
   final String label;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -108,12 +121,8 @@ class _LegendDot extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 9,
-          height: 9,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 6),
+        Icon(icon, size: 14, color: color),
+        const SizedBox(width: 4),
         Flexible(
           child: Text(
             label,
@@ -146,22 +155,30 @@ class _DeltaZRow extends StatelessWidget {
     final theme = Theme.of(context);
     final dz = contribution.deltaZ;
     final Color barColor;
+    final IconData dirIcon;
     if (dz > 1e-12) {
       barColor = pal.highRisk;
+      dirIcon = Icons.arrow_upward_rounded;
     } else if (dz < -1e-12) {
       barColor = pal.lowRisk;
+      dirIcon = Icons.arrow_downward_rounded;
     } else {
       barColor = pal.neutral;
+      dirIcon = Icons.remove_rounded;
     }
     final sign = dz >= 0 ? '+' : '';
 
-    return Column(
+    return Semantics(
+      label: '$featureLabel $formattedValue delta z $sign${dz.toStringAsFixed(3)}',
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: [
+            Icon(dirIcon, size: 13, color: barColor),
+            const SizedBox(width: 4),
             Expanded(
               child: Text(
                 '$featureLabel · $formattedValue',
@@ -204,6 +221,7 @@ class _DeltaZRow extends StatelessWidget {
           ),
         ),
       ],
+    ),
     );
   }
 }

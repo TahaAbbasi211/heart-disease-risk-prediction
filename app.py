@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import html
 import inspect
+import os
 from typing import Any
 
 import streamlit as st
 
 from heart_risk import (
+    ALL_13_COLS,
     CLINICAL_PRESETS,
-    DEFAULT_INPUTS,
+    CORE_11_COLS,
     NUMERIC_BOUNDS,
     PredictionResult,
     load_default_engine,
@@ -40,13 +42,28 @@ TEXT: dict[str, dict[str, str]] = {
         "mode_label": "Inference Mode",
         "mode_full": "Full Clinical (13 features)",
         "mode_ni": "Non-Invasive Screening (11 features)",
-        "presets_heading": "One-Click Clinical Presets",
+        "presets_heading": "One-Click Clinical Presets (Illustrative Samples)",
+        "btn_reset_profile": "Clear All & Start Fresh",
+        "select_placeholder": "Select...",
+        "fresh_start_title": "Fresh profile — no personal risk calculated yet",
+        "fresh_start_body": (
+            "Enter all **11 required clinical values** below (plus optional `ca` and `thal` if tested) "
+            "or tap one of the **illustrative sample profiles** above. Invasive tests default to *Not tested / Unknown*."
+        ),
+        "missing_required_fmt": "Remaining required inputs ({count}/11): {fields}",
+        "sample_banner_clean": (
+            "**Illustrative sample active:** `{label}` — all inputs come from this demo profile, not personal patient data."
+        ),
+        "sample_banner_edited": (
+            "**Sample modified (`{label}`):** You edited {edited}. All remaining fields still use values from this sample profile."
+        ),
         "inputs_heading": "Patient Clinical Inputs",
         "non_invasive_omitted": "Non-Invasive Screening mode excludes fluoroscopy (`ca`) and thallium scan (`thal`) inputs.",
-        "auto_route_banner": (
-            "**Clinical safety auto-routing active:** Because `ca` or `thal` is marked *Not tested / Unknown*, "
-            "prediction automatically switched to **`non_invasive_11`**. Missing invasive tests are **never** silently "
-            "imputed to healthy defaults (`ca=0, thal=3`), which would artificially shift log-odds by `-2.0389`."
+        "auto_route_fmt": (
+            "**Clinical safety auto-routing active:** Because {missing_tests} is marked *Not tested / Unknown*, "
+            "prediction automatically switched to **`non_invasive_11`**. Inside `full_13`, naive mode-imputation "
+            "would assign `ca=0` (`{ca0:+.4f}`) and/or `thal=3` (`{thal3:+.4f}`) rather than evaluating the 11-feature model "
+            "(these are `full_13` category weights, not a fixed inter-model offset or single-test effect)."
         ),
         "unknown_option": "Not tested / Unknown",
         "result_heading": "Live Prediction & Log-Odds Breakdown",
@@ -54,30 +71,40 @@ TEXT: dict[str, dict[str, str]] = {
         "active_mode_label": "Active model",
         "mode_badge_full": "Full Clinical (13 features)",
         "mode_badge_ni": "Non-Invasive Screening (11 features)",
-        "band_low": "Lower risk band (< 35%)",
-        "band_moderate": "Moderate risk band (35% – 65%)",
-        "band_high": "Higher risk band (≥ 65%)",
-        "band_note": "Risk bands (<35% lower, 35–65% moderate, ≥65% higher) are illustrative cut-offs, not validated clinical thresholds.",
+        "band_low_fmt": "Lower risk band (< {low}%)",
+        "band_moderate_fmt": "Moderate risk band ({low}% – {mod}%)",
+        "band_high_fmt": "Higher risk band (≥ {mod}%)",
+        "band_note_fmt": (
+            "Display risk bands (<{low}% lower, {low}–{mod}% moderate, ≥{mod}% higher) are illustrative cut-offs "
+            "from `model.json`, distinct from the 0.50 (50%) binary classification threshold and not validated clinical cut-offs."
+        ),
+        "result_interp_fmt": (
+            "**Educational Estimate:** This number estimates the statistical presence of the UCI heart-disease label in "
+            "similar referred cohorts — **not** a medical diagnosis and **not** a prediction of developing heart disease "
+            "over coming years. Active model: **{mode_badge}** ({omitted_note})."
+        ),
+        "omitted_note_full": "all 13 inputs including `ca` and `thal` used (stress/ECG inputs included)",
+        "omitted_note_ni": "`ca` and `thal` excluded from math (exercise stress/ECG inputs still used)",
         "eq_heading": "Exact Logistic Equation",
         "chart_heading": "Per-Feature Log-Odds Contributions (Δz)",
         "chart_x_title": "Log-odds contribution (Δz)",
-        "chart_caption": "Positive Δz (crimson) pushes predicted log-odds upward; negative Δz (teal) lowers predicted log-odds.",
+        "chart_caption": "▲ Positive Δz (crimson) pushes predicted log-odds upward; ▼ Negative Δz (teal) lowers predicted log-odds.",
         "col_feature": "Feature",
         "col_value": "Value",
         "col_dz": "Δz Contribution",
         "col_dir": "Effect",
-        "dir_risk": "Increases risk (+Δz)",
-        "dir_prot": "Lowers risk (-Δz)",
-        "dir_neutral": "Neutral (0)",
+        "dir_risk": "▲ Increases risk (+Δz)",
+        "dir_prot": "▼ Lowers risk (-Δz)",
+        "dir_neutral": "• Neutral (0)",
         "caveat_title": "Understanding counter-intuitive weights (age, fbs, asymptomatic cp=4)",
-        "caveat_body": (
-            "- **Why `age` is slightly negative (`-0.0609`) in `full_13`:** Univariately in Cleveland, older age strongly "
-            "*raises* disease risk (`r = +0.223`, univariate standardized slope `+0.430`). Once fluoroscopy (`ca`, `r = +0.363` with age), "
-            "max heart rate (`thalach`, `r = -0.394`), blood pressure, and ST depression are all conditioned on simultaneously, "
-            "the residual partial slope on age turns slightly negative (`-0.0609`).\n"
-            "- **Why `fbs > 120` (`-0.1033`) is near zero:** Only `45/303` Cleveland patients had `fbs = 1`, with nearly identical "
+        "caveat_body_fmt": (
+            "- **Why `age` is slightly negative (`{age_full:+.4f}`) in `full_13`:** Univariately in Cleveland, older age "
+            "correlates positively with the disease label (`r = +0.223`, univariate standardized slope `+0.430`). Once fluoroscopy (`ca`, `r = +0.363` with age), "
+            "max heart rate (`thalach`, `r = -0.394`), blood pressure, and ST depression are conditioned on simultaneously, "
+            "the residual partial slope on age in `full_13` is `{age_full:+.4f}` (`{age_ni:+.4f}` in `non_invasive_11`).\n"
+            "- **Why `fbs > 120` (`{fbs1:+.4f}`) is near zero:** Only `45/303` Cleveland patients had `fbs = 1`, with nearly identical "
             "disease prevalence (`48.9%` vs `45.3%`, Fisher `p = 0.746`); this tiny weight reflects sampling noise.\n"
-            "- **Why asymptomatic chest pain (`cp = 4`) raises risk (`+1.0306`):** In a cardiac angiography referral cohort, "
+            "- **Why asymptomatic chest pain (`cp = 4`) carries weight `{cp4:+.4f}`:** In a cardiac angiography referral cohort, "
             "asymptomatic patients reached catheterization because of silent ischemia or abnormal stress testing (`72.9%` disease prevalence)."
         ),
         "age": "Age",
@@ -95,38 +122,41 @@ TEXT: dict[str, dict[str, str]] = {
         "thal": "Thallium test result (thal)",
         "card_arch_title": "Single-Source-of-Truth Architecture (`model.json` v2)",
         "card_arch_body": (
-            "Both web and upcoming Phase 2 mobile clients evaluate identical linear formulas from `mobile_export/model.json` "
-            "(schema `heart-risk-linear-formula/2`). Legacy `model.pkl` (Random Forest) has been retired from production runtime "
-            "to eliminate cross-platform Split-Brain divergence while remaining documented as a notebook comparison benchmark."
+            "Both web and the offline Android client (`BIOVANTA · HEART V2.0.0`, `ir.biovanta.heartrisk`) evaluate identical linear formulas "
+            "and risk thresholds from `mobile_export/model.json` (schema `heart-risk-linear-formula/2`). "
+            "Legacy `model.pkl` (Random Forest) has been retired from production runtime and remains in `notebooks/` only as a comparison benchmark."
         ),
-        "card_internal_heading": "Internal Cleveland Validation (10×5 Repeated Stratified CV & Held-Out Test)",
+        "card_internal_heading": "Internal Cleveland Validation (Nested 10×5 CV Primary, Fixed-C 10×5 CV & Held-Out Test)",
         "card_out_features": "output features",
         "card_col_metric": "Metric",
-        "card_col_rep_cv": "10×5 Repeated CV (N=303)",
+        "card_col_nested_cv": "Nested 10×5 (N=303)",
+        "card_col_rep_cv": "Fixed-C 10×5 (N=303)",
         "card_col_test61": "Held-Out Test (N=61)",
         "card_metric_auc": "ROC-AUC",
-        "card_metric_prauc": "PR-AUC",
+        "card_metric_prauc": "AP (PR-AUC)",
         "card_metric_brier": "Brier Score",
         "card_metric_ece": "10-Bin ECE",
         "card_metric_logloss": "Log-Loss",
-        "card_fold_range_note": "Intervals show 95% fold range (2.5–97.5%) across 50 folds.",
+        "card_fold_range_note": (
+            "Final production weights are fit strictly on N=242; CV metrics resample N=303. "
+            "Brackets `[2.5–97.5%]` report empirical 50-fold split dispersion, NOT an independent population confidence interval."
+        ),
         "card_train_cv_fmt": "5-fold train CV ROC-AUC (N=242): `{mean:.4f} ± {std:.4f}`",
         "card_external_heading": "Zero-Retraining External Validation (`non_invasive_11` across UCI Hospitals)",
         "card_ext_col_cohort": "Cohort",
-        "card_ext_col_n_prev": "N (Prevalence)",
-        "card_ext_col_raw_auc": "Raw AUC",
-        "card_ext_col_raw_ece": "Raw ECE",
-        "card_ext_col_cln_auc": "Cleaned AUC (`chol/trestbps=0 → NaN`)",
-        "card_ext_col_cln_ece": "Cleaned ECE",
+        "card_ext_col_n_prev": "N (Prev)",
+        "card_ext_col_raw_auc": "Raw AUC / ECE",
+        "card_ext_col_cln_auc": "Cleaned AUC / ECE",
+        "card_ext_col_elig": "Eligible 11/11 (Cov · AUC)",
         "card_ext_col_pred_obs": "Mean Pred vs Obs",
         "cohort_hungarian": "UCI Hungarian",
         "cohort_switzerland": "UCI Switzerland",
         "cohort_va": "UCI VA Long Beach",
         "cohort_pooled_external": "Pooled External",
         "card_external_note": (
-            "Switzerland (`100%`) and VA Long Beach (`24.5%` chol, `0.5%` trestbps) encode missing vitals as `0` in the raw UCI files. "
-            "Cleaning impossible `chol/trestbps == 0` to `NaN` (imputed to Cleveland medians) improves pooled external ROC-AUC, while "
-            "severe prevalence shifts (`36.1%` Hungarian vs `93.5%` Switzerland vs `74.5%` VA) degrade uncalibrated probabilities."
+            "Switzerland (`100% chol=0 -> 0/123 form-eligible`, only `8` negatives, cleaned mean pred `63.2%` vs `93.5%` prevalence) "
+            "and VA Long Beach (`24.5% chol=0`) show steep missingness and base-rate shifts that degrade uncalibrated probabilities. "
+            "Eligible subset AUC differences reflect cohort selection and missingness mechanisms, NOT a causal imputation effect."
         ),
         "card_attr": "Source: UCI Machine Learning Repository — Heart Disease (Cleveland, Hungarian, Switzerland, VA Long Beach). Educational use only.",
     },
@@ -140,12 +170,27 @@ TEXT: dict[str, dict[str, str]] = {
         "mode_label": "حالت محاسبه",
         "mode_full": "بالینی کامل (13 ویژگی)",
         "mode_ni": "غربالگری غیرتهاجمی (11 ویژگی)",
-        "presets_heading": "نمونه‌های بالینی آماده (یک کلیک)",
+        "presets_heading": "نمونه‌های بالینی آماده (پروفایل‌های نمایشی)",
+        "btn_reset_profile": "پاک‌کردن همه و شروع پروفایل تازه",
+        "select_placeholder": "انتخاب کنید...",
+        "fresh_start_title": "پروفایل تازه — هنوز نتیجه‌ای محاسبه نشده است",
+        "fresh_start_body": (
+            "برای محاسبه، هر **۱۱ ورودی لازم** زیر را تکمیل کنید (و در صورت انجام، `ca` و `thal` را وارد کنید) "
+            "یا یکی از **نمونه‌های نمایشی آماده** بالا را انتخاب کنید. آزمایش‌های تهاجمی به‌صورت پیش‌فرض روی «آزمایش نشده / نامشخص» هستند."
+        ),
+        "missing_required_fmt": "ورودی‌های لازم باقی‌مانده ({count}/11): {fields}",
+        "sample_banner_clean": (
+            "**پروفایل نمونه فعال است:** «{label}» — همهٔ مقادیر از این نمونهٔ نمایشی آمده‌اند و دادهٔ شخصی نیستند."
+        ),
+        "sample_banner_edited": (
+            "**پروفایل نمونهٔ ویرایش‌شده («{label}»):** شما {edited} را تغییر دادید؛ سایر فیلدها همچنان مقادیر همین نمونهٔ نمایشی هستند."
+        ),
         "inputs_heading": "اطلاعات بالینی بیمار",
         "non_invasive_omitted": "در حالت غربالگری غیرتهاجمی، آزمایش‌های فلوروسکوپی (`ca`) و اسکن تالیوم (`thal`) لحاظ نمی‌شوند.",
-        "auto_route_banner": (
-            "**مسیریابی ایمن خودکار فعال شد:** به دلیل نامشخص بودن `ca` یا `thal`، محاسبه به‌طور خودکار با مدل ۱۱ ویژگی "
-            "**`non_invasive_11`** انجام شد. مقادیر نامشخص هرگز به‌صورت پنهان با مقادیر سالم (`ca=0, thal=3`) پر نمی‌شوند."
+        "auto_route_fmt": (
+            "**مسیریابی ایمن خودکار فعال شد:** به دلیل نامشخص بودن {missing_tests}، محاسبه به‌طور خودکار با مدل ۱۱ ویژگی "
+            "**`non_invasive_11`** انجام شد. در مدل `full_13` جایگزینی ساده، مقدار `ca=0` (ضریب `{ca0:+.4f}`) و/یا `thal=3` (ضریب `{thal3:+.4f}`) "
+            "را فرض می‌گرفت (این‌ها ضرایب دسته در `full_13` هستند، نه اختلاف ثابت دو مدل یا اثر فقدان تنها یک آزمایش)."
         ),
         "unknown_option": "آزمایش نشده / نامشخص",
         "result_heading": "نتیجه‌ی تخمینی و تفکیک سهم ویژگی‌ها",
@@ -153,29 +198,38 @@ TEXT: dict[str, dict[str, str]] = {
         "active_mode_label": "مدل فعال",
         "mode_badge_full": "بالینی کامل (13 ویژگی)",
         "mode_badge_ni": "غربالگری غیرتهاجمی (11 ویژگی)",
-        "band_low": "ریسک کمتر (< 35%)",
-        "band_moderate": "ریسک متوسط (35% – 65%)",
-        "band_high": "ریسک بالاتر (≥ 65%)",
-        "band_note": "این بازه‌های ریسک فقط برای نمایش آموزشی هستند و آستانه‌ی بالینی تاییدشده محسوب نمی‌شوند.",
+        "band_low_fmt": "ریسک کمتر (< {low}%)",
+        "band_moderate_fmt": "ریسک متوسط ({low}% – {mod}%)",
+        "band_high_fmt": "ریسک بالاتر (≥ {mod}%)",
+        "band_note_fmt": (
+            "بازه‌های نمایشی (<{low}% کمتر، {low}–{mod}% متوسط، ≥{mod}% بالاتر) از `model.json` خوانده می‌شوند، "
+            "از آستانهٔ دسته‌بندی باینری 0.50 (50%) جدا هستند و آستانهٔ بالینی تأییدشده محسوب نمی‌شوند."
+        ),
+        "result_interp_fmt": (
+            "**تفسیر آموزشی:** این عدد برآورد مدل از وجود بیماری در داده‌های مشابه UCI است و برای تشخیص پزشکی یا "
+            "پیش‌بینی ابتلا در سال‌های آینده طراحی نشده است. مدل فعال: **{mode_badge}** ({omitted_note})."
+        ),
+        "omitted_note_full": "هر ۱۳ ویژگی شامل `ca` و `thal` لحاظ شده‌اند (ورودی‌های تست ورزش و نوار قلب نیز در مدل هستند)",
+        "omitted_note_ni": "آزمایش‌های `ca` و `thal` کنار گذاشته شده‌اند (متغیرهای تست ورزش و نوار قلب همچنان لحاظ می‌شوند)",
         "eq_heading": "معادله‌ی دقیق لگاریتم شانس (Log-Odds)",
         "chart_heading": "سهم هر ویژگی در لگاریتم شانس (Δz)",
         "chart_x_title": "سهم در لگاریتم شانس (Δz)",
-        "chart_caption": "مقادیر مثبت Δz (قرمز) احتمال تخمینی را افزایش و مقادیر منفی Δz (سبز آبی) احتمال را کاهش می‌دهند.",
+        "chart_caption": "▲ مقادیر مثبت Δz (قرمز) احتمال تخمینی را افزایش و ▼ مقادیر منفی Δz (سبز آبی) احتمال را کاهش می‌دهند.",
         "col_feature": "ویژگی",
         "col_value": "مقدار",
         "col_dz": "سهم Δz",
         "col_dir": "جهت اثر",
-        "dir_risk": "افزایش‌دهنده (+Δz)",
-        "dir_prot": "کاهش‌دهنده (-Δz)",
-        "dir_neutral": "خنثی (0)",
+        "dir_risk": "▲ افزایش‌دهنده (+Δz)",
+        "dir_prot": "▼ کاهش‌دهنده (-Δz)",
+        "dir_neutral": "• خنثی (0)",
         "caveat_title": "توضیح ضرایب هم‌خطی و سوگیری ارجاع در داده‌ی کلیولند (age، fbs، cp=4)",
-        "caveat_body": (
-            "- **چرا ضریب `age` در `full_13` کمی منفی (`-0.0609`) است؟** به‌صورت تک‌متغیره در کلیولند، افزایش سن ریسک را بالا می‌برد "
-            "(`r = +0.223`). اما سن با `ca` (`r = +0.363`) و کاهش `thalach` (`r = -0.394`) همبستگی دارد و پس از کنترل هم‌زمان "
-            "این شاخص‌ها، شیب باقیمانده‌ی سن اندکی منفی می‌شود.\n"
-            "- **چرا `fbs > 120` (`-0.1033`) نزدیک صفر است؟** تنها `45/303` بیمار قند ناشتای بالا داشته‌اند و شیوع بیماری در دو گروه "
+        "caveat_body_fmt": (
+            "- **چرا ضریب `age` در `full_13` کمی منفی (`{age_full:+.4f}`) است؟** به‌صورت تک‌متغیره در کلیولند، سن بیشتر با برچسب بیماری "
+            "همبستگی مثبت دارد (`r = +0.223`). اما سن با `ca` (`r = +0.363`) و کاهش `thalach` (`r = -0.394`) همبستگی دارد و پس از کنترل هم‌زمان "
+            "این شاخص‌ها، ضریب باقیمانده در `full_13` برابر `{age_full:+.4f}` (و در `non_invasive_11` برابر `{age_ni:+.4f}`) است.\n"
+            "- **چرا `fbs > 120` (`{fbs1:+.4f}`) نزدیک صفر است؟** تنها `45/303` بیمار قند ناشتای بالا داشته‌اند و شیوع بیماری در دو گروه "
             "تقریباً برابر است (`48.9%` در برابر `45.3%`, `p = 0.746`).\n"
-            "- **چرا درد بدون علامت (`cp = 4`) ریسک را افزایش می‌دهد (`+1.0306`)؟** بیماران ارجاع‌شده به آنژیوگرافی بدون درد تیپیک معمولاً "
+            "- **چرا درد بدون علامت (`cp = 4`) وزن `{cp4:+.4f}` دارد؟** بیماران ارجاع‌شده به آنژیوگرافی بدون درد تیپیک معمولاً "
             "به علت ایسکمی خاموش یا تست ورزش غیرطبیعی ارجاع شده‌اند (سوگیری انتخاب مرکز ارجاع)."
         ),
         "age": "سن",
@@ -193,36 +247,39 @@ TEXT: dict[str, dict[str, str]] = {
         "thal": "نتیجه‌ی اسکن تالیوم (thal)",
         "card_arch_title": "معماری منبع واحد (`model.json` v2)",
         "card_arch_body": (
-            "هر دو نسخه‌ی وب و موبایل (فاز ۲) دقیقاً فرمول خطی یکسانی را از `mobile_export/model.json` اجرا می‌کنند و فایل قدیمی `model.pkl` "
-            "برای حذف ناهماهنگی بین پلتفرم‌ها از اجرای اصلی کنار گذاشته شده است."
+            "هر دو نسخهٔ وب و اپلیکیشن آفلاین اندروید (`BIOVANTA · HEART V2.0.0`، `ir.biovanta.heartrisk`) دقیقاً فرمول خطی و آستانه‌های "
+            "یکسان `mobile_export/model.json` (اسکیمای `heart-risk-linear-formula/2`) را اجرا می‌کنند و `model.pkl` قدیمی کنار گذاشته شده است."
         ),
-        "card_internal_heading": "اعتبارسنجی داخلی کلیولند (10×5 CV تکراری طبقه‌بندی‌شده و آزمون مستقل)",
+        "card_internal_heading": "اعتبارسنجی داخلی کلیولند (Nested 10×5 معیار اصلی، CV 10×5 ثابت و آزمون مستقل)",
         "card_out_features": "ویژگی رمزگذاری‌شده",
         "card_col_metric": "معیار",
-        "card_col_rep_cv": "اعتبارسنجی تکراری 10×5 (N=303)",
+        "card_col_nested_cv": "Nested 10×5 (N=303)",
+        "card_col_rep_cv": "CV 10×5 ثابت (N=303)",
         "card_col_test61": "آزمون مستقل (N=61)",
         "card_metric_auc": "ROC-AUC",
-        "card_metric_prauc": "PR-AUC",
+        "card_metric_prauc": "AP (PR-AUC)",
         "card_metric_brier": "امتیاز Brier",
         "card_metric_ece": "خطای کالیبراسیون ECE",
         "card_metric_logloss": "Log-Loss",
-        "card_fold_range_note": "بازه‌ها نشان‌دهنده‌ی بازه ۹۵٪ فولدها (صدک 2.5–97.5) در ۵۰ فولد هستند.",
+        "card_fold_range_note": (
+            "وزن‌های نهایی روی N=242 برازش شده‌اند و بازنمونه‌گیری روی N=303 انجام شده است؛ "
+            "بازه‌های [2.5–97.5%] پراکندگی ۵۰ فولد هستند و فاصلهٔ اطمینان مستقل محسوب نمی‌شوند."
+        ),
         "card_train_cv_fmt": "اعتبارسنجی ۵تایی روی داده‌ی آموزش (N=242): `{mean:.4f} ± {std:.4f}`",
         "card_external_heading": "اعتبارسنجی خارجی بدون بازآموزی (`non_invasive_11` در بیمارستان‌های UCI)",
         "card_ext_col_cohort": "گروه بیمارستانی",
         "card_ext_col_n_prev": "تعداد (شیوع)",
-        "card_ext_col_raw_auc": "AUC خام",
-        "card_ext_col_raw_ece": "ECE خام",
-        "card_ext_col_cln_auc": "AUC پاک‌سازی‌شده (`chol/trestbps=0 → NaN`)",
-        "card_ext_col_cln_ece": "ECE پاک‌سازی‌شده",
+        "card_ext_col_raw_auc": "AUC/ECE خام",
+        "card_ext_col_cln_auc": "AUC/ECE تمیز",
+        "card_ext_col_elig": "واجدشرایط 11/11 (پوشش · AUC)",
         "card_ext_col_pred_obs": "میانگین پیش‌بینی در برابر مشاهده",
         "cohort_hungarian": "بیمارستان مجارستان (UCI Hungarian)",
         "cohort_switzerland": "بیمارستان سوئیس (UCI Switzerland)",
         "cohort_va": "بیمارستان لانگ‌بیچ (UCI VA)",
         "cohort_pooled_external": "تجمیع خارجی (Pooled)",
         "card_external_note": (
-            "در داده‌های سوئیس (`100%`) و لانگ‌بیچ (`24.5%` کلسترول و `0.5%` فشار خون) مقادیر نامشخص به‌صورت `0` ثبت شده است. "
-            "تبدیل مقادیر غیرممکن `chol/trestbps == 0` به `NaN` (جایگزینی با میانه‌ی کلیولند) تفکیک کلی را بهبود می‌دهد، اما تفاوت شدید شیوع بیماری بین بیمارستان‌ها دقت کالیبراسیون را کاهش می‌دهد."
+            "در سوئیس (`100% chol=0 ← 0/123 واجدشرایط`، تنها `8` بیمار منفی، پیش‌بینی میانگین `63.2%` در برابر شیوع `93.5%`) و لانگ‌بیچ (`24.5% chol=0`) "
+            "تغییر شدید شیوع و فقدان داده باعث افت کالیبراسیون می‌شود؛ تفاوت AUC زیرگروه واجدشرایط ناشی از سوگیری انتخاب است نه اثر علّی جایگزینی."
         ),
         "card_attr": "منبع داده: UCI Machine Learning Repository — Heart Disease. فقط برای کاربرد آموزشی و پژوهشی.",
     },
@@ -254,30 +311,118 @@ OPTION_LABELS: dict[str, dict[str, dict[int | str, str]]] = {
 }
 
 
-def _to_widget_val(col: str, val: Any) -> Any:
+def _fresh_profile() -> dict[str, Any]:
+    return {col: None for col in ALL_13_COLS}
+
+
+def _canonical_val(col: str, val: Any) -> Any:
+    if val is None or val == UNKNOWN_SENTINEL:
+        return None
     if col == "oldpeak":
         return float(val)
-    if val is None:
-        return UNKNOWN_SENTINEL
     return int(val)
 
 
+def _to_widget_val(col: str, val: Any) -> Any:
+    if val is None:
+        return UNKNOWN_SENTINEL if col in ("ca", "thal") else None
+    if col == "oldpeak":
+        return float(val)
+    return int(val)
+
+
+def _sync_widget_to_profile(col: str) -> None:
+    """Persist widget edits into canonical non-widget profile_state."""
+    profile = st.session_state.setdefault("profile_state", _fresh_profile())
+    key = f"input_{col}"
+    if key in st.session_state:
+        profile[col] = _canonical_val(col, st.session_state[key])
+
+
+def _hydrate_widget(col: str) -> None:
+    """Populate a widget's session key from profile_state when (re)mounted."""
+    key = f"input_{col}"
+    if key not in st.session_state:
+        profile = st.session_state["profile_state"]
+        st.session_state[key] = _to_widget_val(col, profile[col])
+
+
+def _compute_edited_fields(
+    profile: dict[str, Any], snapshot: dict[str, Any]
+) -> list[str]:
+    edited: list[str] = []
+    for col in ALL_13_COLS:
+        cur = profile.get(col)
+        orig = _canonical_val(col, snapshot.get(col))
+        if cur is None and orig is None:
+            continue
+        if (cur is None) != (orig is None):
+            edited.append(col)
+            continue
+        if col == "oldpeak":
+            if abs(float(cur) - float(orig)) > 1e-9:
+                edited.append(col)
+        elif int(cur) != int(orig):
+            edited.append(col)
+    return edited
+
+
 def init_state() -> None:
-    """Initialize Streamlit session state with canonical Male-default inputs."""
+    """Initialize Streamlit session state in fresh-start mode (zero prefilled personal risk)."""
     if "app_initialized" not in st.session_state:
         st.session_state["app_initialized"] = True
         st.session_state["lang"] = "en"
         st.session_state["mode_choice"] = "full_13"
-    for col, val in DEFAULT_INPUTS.items():
-        st.session_state.setdefault(f"input_{col}", _to_widget_val(col, val))
+        st.session_state["profile_state"] = _fresh_profile()
+        st.session_state["profile_origin"] = "fresh"
+        st.session_state["active_preset_id"] = None
+        st.session_state["sample_snapshot"] = None
+        st.session_state["edited_sample_fields"] = []
+        st.session_state["last_prediction_probability"] = None
+        st.session_state["last_prediction_mode"] = None
+        st.session_state["last_prediction_z"] = None
+    elif "profile_state" not in st.session_state:
+        st.session_state["profile_state"] = _fresh_profile()
+    for col in ALL_13_COLS:
+        st.session_state["profile_state"].setdefault(col, None)
+    st.session_state.setdefault("profile_origin", "fresh")
+    st.session_state.setdefault("active_preset_id", None)
+    st.session_state.setdefault("sample_snapshot", None)
+    st.session_state.setdefault("edited_sample_fields", [])
 
 
 def apply_preset(preset_id: str) -> None:
-    """Callback updating clinical inputs and mode before widgets render."""
+    """Callback loading an illustrative clinical preset with explicit provenance."""
     preset = CLINICAL_PRESETS[preset_id]
-    for col, val in preset["inputs"].items():
-        st.session_state[f"input_{col}"] = _to_widget_val(col, val)
-    st.session_state["mode_choice"] = preset["expected_mode"]
+    expected_mode = preset["expected_mode"]
+    snapshot = {col: _canonical_val(col, val) for col, val in preset["inputs"].items()}
+    st.session_state["profile_state"] = dict(snapshot)
+    st.session_state["mode_choice"] = expected_mode
+    st.session_state["profile_origin"] = "sample"
+    st.session_state["active_preset_id"] = preset_id
+    st.session_state["sample_snapshot"] = snapshot
+    st.session_state["edited_sample_fields"] = []
+    for col in ALL_13_COLS:
+        key = f"input_{col}"
+        if expected_mode != "full_13" and col in ("ca", "thal"):
+            st.session_state.pop(key, None)
+        else:
+            st.session_state[key] = _to_widget_val(col, snapshot[col])
+
+
+def reset_profile() -> None:
+    """Callback clearing all clinical inputs, sample provenance, and cached results."""
+    st.session_state["profile_state"] = _fresh_profile()
+    st.session_state["mode_choice"] = "full_13"
+    st.session_state["profile_origin"] = "fresh"
+    st.session_state["active_preset_id"] = None
+    st.session_state["sample_snapshot"] = None
+    st.session_state["edited_sample_fields"] = []
+    st.session_state["last_prediction_probability"] = None
+    st.session_state["last_prediction_mode"] = None
+    st.session_state["last_prediction_z"] = None
+    for col in ALL_13_COLS:
+        st.session_state[f"input_{col}"] = _to_widget_val(col, None)
 
 
 def inject_rtl_css(lang: str) -> None:
@@ -399,6 +544,12 @@ def render_model_card(engine_spec: dict[str, Any], lang: str) -> None:
     st.subheader(t["card_arch_title"])
     st.info(t["card_arch_body"])
 
+    def _f4(v: float | None) -> str:
+        return "N/A" if v is None else f"{v:.4f}"
+
+    def _f3(v: float | None) -> str:
+        return "N/A" if v is None else f"{v:.3f}"
+
     st.subheader(t["card_internal_heading"])
     st.caption(t["card_fold_range_note"])
     cols = st.columns(2)
@@ -409,18 +560,31 @@ def render_model_card(engine_spec: dict[str, Any], lang: str) -> None:
         m = engine_spec["models"][mode_key]
         meta = m["metadata"]
         rep = meta["cv_10x5_repeated"]
+        nested = meta.get("cv_10x5_nested")
         t61 = meta["test_61"]
         with col_widget:
             st.markdown(f"**{title}** — `C = {meta['C']}` (`{len(m['coef'])}` {t['card_out_features']})")
+            ap_rep = rep.get("average_precision", rep["pr_auc"])
+            ap_nested = nested.get("average_precision", nested["pr_auc"]) if nested else None
+            ap_test = t61.get("average_precision", t61["pr_auc"])
+            nested_col = f" {t['card_col_nested_cv']} |" if nested else ""
+            sep_col = "---|" if nested else ""
+
+            def _nested_cell(metric: str) -> str:
+                if not nested:
+                    return ""
+                src = ap_nested if metric == "ap" else nested[metric]
+                return f" `{src['mean']:.3f} ± {src['std']:.3f}` (`[{src['fold_range_95'][0]:.3f}, {src['fold_range_95'][1]:.3f}]`) |"
+
             st.markdown(
                 f"""
-| {t['card_col_metric']} | {t['card_col_rep_cv']} | {t['card_col_test61']} |
-|---|---|---|
-| {t['card_metric_auc']} | `{rep['roc_auc']['mean']:.3f} ± {rep['roc_auc']['std']:.3f}` (`[{rep['roc_auc']['fold_range_95'][0]:.3f}, {rep['roc_auc']['fold_range_95'][1]:.3f}]`) | `{t61['roc_auc']:.4f}` |
-| {t['card_metric_prauc']} | `{rep['pr_auc']['mean']:.3f} ± {rep['pr_auc']['std']:.3f}` | `{t61['pr_auc']:.4f}` |
-| {t['card_metric_brier']} | `{rep['brier']['mean']:.3f} ± {rep['brier']['std']:.3f}` | `{t61['brier']:.4f}` |
-| {t['card_metric_ece']} | `{rep['ece_10bin']['mean']:.3f} ± {rep['ece_10bin']['std']:.3f}` | `{t61['ece_10bin']:.4f}` |
-| {t['card_metric_logloss']} | `{rep['log_loss']['mean']:.3f} ± {rep['log_loss']['std']:.3f}` | `{t61['log_loss']:.4f}` |
+| {t['card_col_metric']} |{nested_col} {t['card_col_rep_cv']} | {t['card_col_test61']} |
+|---|---|---|{sep_col}
+| {t['card_metric_auc']} |{_nested_cell('roc_auc')} `{rep['roc_auc']['mean']:.3f} ± {rep['roc_auc']['std']:.3f}` (`[{rep['roc_auc']['fold_range_95'][0]:.3f}, {rep['roc_auc']['fold_range_95'][1]:.3f}]`) | `{t61['roc_auc']:.4f}` |
+| {t['card_metric_prauc']} |{_nested_cell('ap')} `{ap_rep['mean']:.3f} ± {ap_rep['std']:.3f}` | `{ap_test:.4f}` |
+| {t['card_metric_brier']} |{_nested_cell('brier')} `{rep['brier']['mean']:.3f} ± {rep['brier']['std']:.3f}` | `{t61['brier']:.4f}` |
+| {t['card_metric_ece']} |{_nested_cell('ece_10bin')} `{rep['ece_10bin']['mean']:.3f} ± {rep['ece_10bin']['std']:.3f}` | `{t61['ece_10bin']:.4f}` |
+| {t['card_metric_logloss']} |{_nested_cell('log_loss')} `{rep['log_loss']['mean']:.3f} ± {rep['log_loss']['std']:.3f}` | `{t61['log_loss']:.4f}` |
 """
             )
             st.caption(
@@ -436,22 +600,27 @@ def render_model_card(engine_spec: dict[str, Any], lang: str) -> None:
         lines = [
             (
                 f"| {t['card_ext_col_cohort']} | {t['card_ext_col_n_prev']} | "
-                f"{t['card_ext_col_raw_auc']} | {t['card_ext_col_raw_ece']} | "
-                f"{t['card_ext_col_cln_auc']} | {t['card_ext_col_cln_ece']} | "
-                f"{t['card_ext_col_pred_obs']} |"
+                f"{t['card_ext_col_raw_auc']} | {t['card_ext_col_cln_auc']} | "
+                f"{t['card_ext_col_elig']} | {t['card_ext_col_pred_obs']} |"
             ),
-            "|---|---|---|---|---|---|---|",
+            "|---|---|---|---|---|---|",
         ]
         for key in ["hungarian", "switzerland", "va", "pooled_external"]:
             c = ext["cohorts"][key]
             raw = c["raw"]
             cln = c["impossible_zeros_as_nan"]
+            elig = c.get("form_eligible_11")
+            n_elig = c.get("n_eligible_11")
             cohort_name = t.get(f"cohort_{key}", c["label"])
+            if elig is not None and n_elig is not None:
+                elig_str = f"`{n_elig}/{c['n']}` · `{_f4(elig.get('roc_auc'))}`"
+            else:
+                elig_str = "N/A"
             lines.append(
                 f"| {cohort_name} | {c['n']} (`{c['prevalence']:.1%}`) | "
-                f"`{raw['roc_auc']:.4f}` | `{raw['ece_10bin']:.4f}` | "
-                f"`{cln['roc_auc']:.4f}` | `{cln['ece_10bin']:.4f}` | "
-                f"`{cln['mean_pred_prob']:.3f}` / `{c['prevalence']:.3f}` |"
+                f"`{_f4(raw.get('roc_auc'))}` / `{_f4(raw.get('ece_10bin'))}` | "
+                f"`{_f4(cln.get('roc_auc'))}` / `{_f4(cln.get('ece_10bin'))}` | "
+                f"{elig_str} | `{_f3(cln.get('mean_pred_prob'))}` / `{c['prevalence']:.3f}` |"
             )
         st.markdown("\n".join(lines))
         st.caption(t["card_external_note"])
@@ -459,9 +628,22 @@ def render_model_card(engine_spec: dict[str, Any], lang: str) -> None:
     st.caption(t["card_attr"])
 
 
+def _fmt_pct(prob_threshold: float) -> str:
+    return f"{prob_threshold * 100:g}"
+
+
+def _active_engine():
+    override = os.environ.get("HEART_RISK_MODEL_PATH")
+    if override:
+        from heart_risk import HeartRiskEngine
+
+        return HeartRiskEngine.from_json_file(override)
+    return load_default_engine()
+
+
 def main() -> None:
     init_state()
-    engine = load_default_engine()
+    engine = _active_engine()
 
     top_left, top_right = st.columns([3, 1])
     with top_right:
@@ -499,6 +681,11 @@ def main() -> None:
                 args=(preset_id,),
                 **_stretch_kwargs(col_widget.button),
             )
+        st.button(
+            t["btn_reset_profile"],
+            key="btn_reset_profile",
+            on_click=reset_profile,
+        )
 
         mode_choice = st.radio(
             t["mode_label"],
@@ -509,52 +696,93 @@ def main() -> None:
         )
 
         st.subheader(t["inputs_heading"])
+        profile = st.session_state["profile_state"]
+        for col in (
+            "age",
+            "sex",
+            "cp",
+            "trestbps",
+            "chol",
+            "fbs",
+            "restecg",
+            "thalach",
+            "exang",
+            "oldpeak",
+            "slope",
+        ):
+            _hydrate_widget(col)
+
         c1, c2 = st.columns(2)
         with c1:
             age = st.number_input(
                 t["age"],
                 min_value=int(NUMERIC_BOUNDS["age"][0]),
                 max_value=int(NUMERIC_BOUNDS["age"][1]),
+                value=None,
                 step=1,
                 key="input_age",
+                on_change=_sync_widget_to_profile,
+                args=("age",),
             )
             sex = st.selectbox(
                 t["sex"],
                 options=[0, 1],
+                index=None,
+                placeholder=t["select_placeholder"],
                 format_func=lambda v: opt_labels["sex"][v],
                 key="input_sex",
+                on_change=_sync_widget_to_profile,
+                args=("sex",),
             )
             cp = st.selectbox(
                 t["cp"],
                 options=[1, 2, 3, 4],
+                index=None,
+                placeholder=t["select_placeholder"],
                 format_func=lambda v: opt_labels["cp"][v],
                 key="input_cp",
+                on_change=_sync_widget_to_profile,
+                args=("cp",),
             )
             trestbps = st.number_input(
                 t["trestbps"],
                 min_value=int(NUMERIC_BOUNDS["trestbps"][0]),
                 max_value=int(NUMERIC_BOUNDS["trestbps"][1]),
+                value=None,
                 step=1,
                 key="input_trestbps",
+                on_change=_sync_widget_to_profile,
+                args=("trestbps",),
             )
             chol = st.number_input(
                 t["chol"],
                 min_value=int(NUMERIC_BOUNDS["chol"][0]),
                 max_value=int(NUMERIC_BOUNDS["chol"][1]),
+                value=None,
                 step=1,
                 key="input_chol",
+                on_change=_sync_widget_to_profile,
+                args=("chol",),
             )
             fbs = st.selectbox(
                 t["fbs"],
                 options=[0, 1],
+                index=None,
+                placeholder=t["select_placeholder"],
                 format_func=lambda v: opt_labels["fbs"][v],
                 key="input_fbs",
+                on_change=_sync_widget_to_profile,
+                args=("fbs",),
             )
             restecg = st.selectbox(
                 t["restecg"],
                 options=[0, 1, 2],
+                index=None,
+                placeholder=t["select_placeholder"],
                 format_func=lambda v: opt_labels["restecg"][v],
                 key="input_restecg",
+                on_change=_sync_widget_to_profile,
+                args=("restecg",),
             )
 
         with c2:
@@ -562,108 +790,225 @@ def main() -> None:
                 t["thalach"],
                 min_value=int(NUMERIC_BOUNDS["thalach"][0]),
                 max_value=int(NUMERIC_BOUNDS["thalach"][1]),
+                value=None,
                 step=1,
                 key="input_thalach",
+                on_change=_sync_widget_to_profile,
+                args=("thalach",),
             )
             exang = st.selectbox(
                 t["exang"],
                 options=[0, 1],
+                index=None,
+                placeholder=t["select_placeholder"],
                 format_func=lambda v: opt_labels["exang"][v],
                 key="input_exang",
+                on_change=_sync_widget_to_profile,
+                args=("exang",),
             )
             oldpeak = st.number_input(
                 t["oldpeak"],
                 min_value=float(NUMERIC_BOUNDS["oldpeak"][0]),
                 max_value=float(NUMERIC_BOUNDS["oldpeak"][1]),
+                value=None,
                 step=0.1,
                 key="input_oldpeak",
+                on_change=_sync_widget_to_profile,
+                args=("oldpeak",),
             )
             slope = st.selectbox(
                 t["slope"],
                 options=[1, 2, 3],
+                index=None,
+                placeholder=t["select_placeholder"],
                 format_func=lambda v: opt_labels["slope"][v],
                 key="input_slope",
+                on_change=_sync_widget_to_profile,
+                args=("slope",),
             )
             if mode_choice == "full_13":
+                _hydrate_widget("ca")
+                _hydrate_widget("thal")
                 ca_raw = st.selectbox(
                     t["ca"],
                     options=[0, 1, 2, 3, UNKNOWN_SENTINEL],
                     format_func=lambda v: opt_labels["ca"][v],
                     key="input_ca",
+                    on_change=_sync_widget_to_profile,
+                    args=("ca",),
                 )
                 thal_raw = st.selectbox(
                     t["thal"],
                     options=[3, 6, 7, UNKNOWN_SENTINEL],
                     format_func=lambda v: opt_labels["thal"][v],
                     key="input_thal",
+                    on_change=_sync_widget_to_profile,
+                    args=("thal",),
                 )
-                ca = None if ca_raw == UNKNOWN_SENTINEL else ca_raw
-                thal = None if thal_raw == UNKNOWN_SENTINEL else thal_raw
+                ca = None if ca_raw == UNKNOWN_SENTINEL else int(ca_raw)
+                thal = None if thal_raw == UNKNOWN_SENTINEL else int(thal_raw)
+                profile["ca"] = ca
+                profile["thal"] = thal
             else:
+                # Non-invasive mode ignores ca/thal in calculation while preserving
+                # the user's stored profile_state['ca'] and ['thal'] values.
                 ca = None
                 thal = None
                 st.info(t["non_invasive_omitted"])
 
-        inputs: dict[str, Any] = {
-            "age": age,
-            "sex": sex,
-            "cp": cp,
-            "trestbps": trestbps,
-            "chol": chol,
-            "fbs": fbs,
-            "restecg": restecg,
-            "thalach": thalach,
-            "exang": exang,
-            "oldpeak": oldpeak,
-            "slope": slope,
-            "ca": ca,
-            "thal": thal,
-        }
+        profile.update(
+            {
+                "age": None if age is None else int(age),
+                "sex": None if sex is None else int(sex),
+                "cp": None if cp is None else int(cp),
+                "trestbps": None if trestbps is None else int(trestbps),
+                "chol": None if chol is None else int(chol),
+                "fbs": None if fbs is None else int(fbs),
+                "restecg": None if restecg is None else int(restecg),
+                "thalach": None if thalach is None else int(thalach),
+                "exang": None if exang is None else int(exang),
+                "oldpeak": None if oldpeak is None else float(oldpeak),
+                "slope": None if slope is None else int(slope),
+            }
+        )
 
-        requested_mode = "auto" if mode_choice == "full_13" else "non_invasive_11"
-        result = engine.predict(inputs, mode=requested_mode, validate=True)
-
-        if mode_choice == "full_13" and result.mode == "non_invasive_11":
-            st.info(t["auto_route_banner"])
-
-        st.divider()
-        st.subheader(t["result_heading"])
-
-        m_col1, m_col2 = st.columns([2, 1])
-        with m_col1:
-            st.metric(t["prob_label"], f"{result.probability:.1%}")
-            st.progress(float(result.probability))
-        with m_col2:
-            mode_badge = (
-                t["mode_badge_full"] if result.mode == "full_13" else t["mode_badge_ni"]
-            )
-            st.metric(t["active_mode_label"], mode_badge)
-
-        if result.risk_band == "low":
-            st.success(t["band_low"])
-        elif result.risk_band == "moderate":
-            st.warning(t["band_moderate"])
+        # Update sample provenance vs fresh/custom origin
+        snapshot = st.session_state.get("sample_snapshot")
+        active_preset_id = st.session_state.get("active_preset_id")
+        if snapshot is not None and active_preset_id in CLINICAL_PRESETS:
+            edited = _compute_edited_fields(profile, snapshot)
+            st.session_state["edited_sample_fields"] = edited
+            st.session_state["profile_origin"] = "sample_edited" if edited else "sample"
         else:
-            st.error(t["band_high"])
-        st.caption(t["band_note"])
+            has_any = any(profile.get(col) is not None for col in ALL_13_COLS)
+            st.session_state["edited_sample_fields"] = []
+            st.session_state["profile_origin"] = "custom" if has_any else "fresh"
 
-        dz_sum = sum(c.delta_z for c in result.contributions)
-        eq_text = (
-            f"intercept ({result.intercept:+.4f}) + Σ Δz ({dz_sum:+.4f}) = "
-            f"z ({result.z:+.4f}) → sigmoid(z) = {result.probability:.4f} ({result.probability:.1%})"
-        )
-        st.markdown(f"**{t['eq_heading']}**")
-        st.markdown(
-            f'<div class="ltr-iso"><code>{html.escape(eq_text)}</code></div>',
-            unsafe_allow_html=True,
-        )
+        if active_preset_id in CLINICAL_PRESETS:
+            preset_obj = CLINICAL_PRESETS[active_preset_id]
+            preset_label = preset_obj["label_en"] if lang == "en" else preset_obj["label_fa"]
+            edited_cols = st.session_state["edited_sample_fields"]
+            if edited_cols:
+                edited_labels = ", ".join(t.get(c, c) for c in edited_cols)
+                st.info(
+                    t["sample_banner_edited"].format(
+                        label=preset_label, edited=edited_labels
+                    )
+                )
+            else:
+                st.info(t["sample_banner_clean"].format(label=preset_label))
 
-        st.markdown(f"**{t['chart_heading']}**")
-        render_contributions_chart(result, lang)
-        st.caption(t["chart_caption"])
+        missing_core = [col for col in CORE_11_COLS if profile.get(col) is None]
+        if missing_core:
+            st.session_state["last_prediction_probability"] = None
+            st.session_state["last_prediction_mode"] = None
+            st.session_state["last_prediction_z"] = None
+            st.divider()
+            st.subheader(t["fresh_start_title"])
+            st.info(t["fresh_start_body"])
+            missing_labels = ", ".join(t.get(col, col) for col in missing_core)
+            st.caption(
+                t["missing_required_fmt"].format(
+                    count=len(missing_core), fields=missing_labels
+                )
+            )
+        else:
+            inputs: dict[str, Any] = {
+                "age": age,
+                "sex": sex,
+                "cp": cp,
+                "trestbps": trestbps,
+                "chol": chol,
+                "fbs": fbs,
+                "restecg": restecg,
+                "thalach": thalach,
+                "exang": exang,
+                "oldpeak": oldpeak,
+                "slope": slope,
+                "ca": ca,
+                "thal": thal,
+            }
 
-        with st.expander(t["caveat_title"]):
-            st.markdown(t["caveat_body"])
+            requested_mode = "auto" if mode_choice == "full_13" else "non_invasive_11"
+            result = engine.predict(inputs, mode=requested_mode, validate=True)
+            st.session_state["last_prediction_probability"] = result.probability
+            st.session_state["last_prediction_mode"] = result.mode
+            st.session_state["last_prediction_z"] = result.z
+
+            if mode_choice == "full_13" and result.mode == "non_invasive_11":
+                missing_list = [c for c in ("ca", "thal") if inputs[c] is None]
+                missing_tests = " & ".join(f"`{c}`" for c in missing_list)
+                st.info(
+                    t["auto_route_fmt"].format(
+                        missing_tests=missing_tests,
+                        ca0=engine.weight_for("full_13", "cat__ca_0.0"),
+                        thal3=engine.weight_for("full_13", "cat__thal_3.0"),
+                    )
+                )
+
+            st.divider()
+            st.subheader(t["result_heading"])
+
+            m_col1, m_col2 = st.columns([2, 1])
+            with m_col1:
+                st.metric(t["prob_label"], f"{result.probability:.1%}")
+                st.progress(float(result.probability))
+            with m_col2:
+                mode_badge = (
+                    t["mode_badge_full"] if result.mode == "full_13" else t["mode_badge_ni"]
+                )
+                st.metric(t["active_mode_label"], mode_badge)
+
+            low_pct = _fmt_pct(engine.low_max)
+            mod_pct = _fmt_pct(engine.moderate_max)
+            if result.risk_band == "low":
+                st.success(
+                    t["band_low_fmt"].format(low=low_pct),
+                    icon=":material/check_circle:",
+                )
+            elif result.risk_band == "moderate":
+                st.warning(
+                    t["band_moderate_fmt"].format(low=low_pct, mod=mod_pct),
+                    icon=":material/warning:",
+                )
+            else:
+                st.error(
+                    t["band_high_fmt"].format(mod=mod_pct),
+                    icon=":material/error:",
+                )
+            st.caption(t["band_note_fmt"].format(low=low_pct, mod=mod_pct))
+            omitted_note = t["omitted_note_full"] if result.mode == "full_13" else t["omitted_note_ni"]
+            st.info(
+                t["result_interp_fmt"].format(
+                    mode_badge=mode_badge,
+                    omitted_note=omitted_note,
+                )
+            )
+
+            dz_sum = sum(c.delta_z for c in result.contributions)
+            eq_text = (
+                f"intercept ({result.intercept:+.4f}) + Σ Δz ({dz_sum:+.4f}) = "
+                f"z ({result.z:+.4f}) → sigmoid(z) = {result.probability:.4f} ({result.probability:.1%})"
+            )
+            st.markdown(f"**{t['eq_heading']}**")
+            st.markdown(
+                f'<div class="ltr-iso"><code>{html.escape(eq_text)}</code></div>',
+                unsafe_allow_html=True,
+            )
+
+            st.markdown(f"**{t['chart_heading']}**")
+            render_contributions_chart(result, lang)
+            st.caption(t["chart_caption"])
+
+            with st.expander(t["caveat_title"]):
+                st.markdown(
+                    t["caveat_body_fmt"].format(
+                        age_full=engine.weight_for("full_13", "num__age"),
+                        age_ni=engine.weight_for("non_invasive_11", "num__age"),
+                        fbs1=engine.weight_for("full_13", "cat__fbs_1.0"),
+                        cp4=engine.weight_for("full_13", "cat__cp_4.0"),
+                    )
+                )
 
     with tab_card:
         render_model_card(engine.raw_spec, lang)

@@ -1,37 +1,68 @@
 # Heart Disease Risk Prediction v2 — Scientific Evaluation & External Validation Report
 
-> Educational / research evaluation generated directly from `scripts/evaluate_heart.py`. Not a clinical diagnostic device.
+> **Educational / Research Scope:** This model estimates the probability of a **concurrent UCI angiographic heart-disease label (`num > 0`) at evaluation time** in referred clinical cohorts. It contains **no follow-up time horizon** for predicting incident disease years in the future, provides **no treatment recommendations**, and carries **no clinical safety or accuracy guarantee**.
+
+## 0. Scope, Feature Availability & Evaluation Design
+
+- **Outcome definition (cross-sectional):** Both `full_13` and `non_invasive_11` model the concurrent Cleveland binary label (`num > 0` on cardiac catheterization at workup), not prospective longitudinal incidence.
+- **Predictor availability (`non_invasive_11` still uses exercise stress testing):** `non_invasive_11` omits only coronary fluoroscopy (`ca`) and thallium scintigraphy (`thal`). It **still requires exercise-stress & ECG measurements** (`thalach`, `exang`, `oldpeak`, `slope`, `restecg`), so its availability outside a stress-testing clinic depends on whether stress/ECG workup has already been performed.
+- **Fit vs. Resampling vs. Hold-Out Separation:** Exported production model weights are fitted **strictly on `X_train` (`N=242`)** using hyperparameters tuned inside `X_train` (`5`-fold CV). Repeated & Nested `10×5` CV resampling protocols evaluate stability across all **`N=303`** Cleveland rows, whereas `test_61` (`N=61`) and the three external UCI cohorts are strictly evaluation-only (never used to choose `C`, thresholds, or calibrators).
+- **Exact Metric Definitions:** `AP` denotes `sklearn.metrics.average_precision_score` (retained as JSON key `average_precision`, with legacy alias `pr_auc`). `10-Bin ECE` uses `10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.`
+- **`processed.cleveland.data` -> `data/heart.csv` Integrity:** `303` rows, `14` raw columns, `0` duplicate rows, `num` missing = `0`, `num` counts = `{'0': 164, '1': 55, '2': 36, '3': 35, '4': 13}`, exact CSV reproduction diff = `0.0e+00` (`SHA-256: 22e12756ee58...`).
 
 ## 1. Training Hyperparameter Selection (Cleveland `X_train`, N=242)
 
-Hyperparameter regularization `C` was selected strictly inside the stratified 80% training split (`N=242`, `random_state=42`) using 5-fold stratified CV (`ROC-AUC`) over `C in [0.01, 0.1, 1.0, 10.0]` before any evaluation on `X_test` (`N=61`):
+Regularization strength `C` for final exported weights was selected strictly inside the stratified 80% training split (`N=242`, `random_state=42`) using 5-fold stratified CV (`ROC-AUC`) over `C in [0.01, 0.1, 1.0, 10.0]` before touching `test_61` (`N=61`):
 
 | Mode | Input Features | Output Features | Selected `C` | 5-Fold Train CV ROC-AUC |
 |---|---|---|---|---|
 | Full Clinical (`full_13`) | 13 | 28 | `1.0` | `0.9025 ± 0.0144` |
 | Non-Invasive (`non_invasive_11`) | 11 | 21 | `0.1` | `0.8602 ± 0.0402` |
 
-## 2. Internal Cleveland Validation (`10×5 Repeated Stratified CV`, N=303)
+## 2. Internal Cleveland Validation (`N=303`): Primary Nested `10×5` CV vs Fixed-`C` `10×5` CV
 
-All preprocessing steps (median/mode imputation, standardization, one-hot encoding) were fit strictly inside each fold across 50 total splits (`RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)`).
+**Primary Unbiased Internal Benchmark — Nested `10×5` Repeated Stratified CV:** Inside every one of the `50` outer training splits (`RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)`), preprocessing (`median`/`mode` imputation, scaling, one-hot encoding) and inner 5-fold `GridSearchCV` selection of `C` were refitted independently without touching the outer fold.
 
-| Model | ROC-AUC (95% fold range 2.5–97.5%) | PR-AUC (95% fold range) | Brier (95% fold range) | 10-Bin ECE (95% fold range) | Log-Loss (95% fold range) |
+> **Interpretation Note on 50-Fold Intervals:** Brackets `[2.5%, 97.5%]` report empirical **fold dispersion** across 50 overlapping splits on `N=303`, **not** an independent confidence interval around population performance.
+
+### 2a. Nested `10×5` CV (Primary Internal Comparison)
+
+| Model (Inner `C` Tuned) | Selected `C` Counts | ROC-AUC (Mean ± SD [50-fold range]) | AP (`average_precision_score`) | Brier | 10-Bin ECE | Log-Loss |
+|---|---|---|---|---|---|---|
+| Logistic Regression (`full_13`) | `{'0.01': 0, '0.1': 28, '1.0': 22, '10.0': 0}` | 0.912 ± 0.033 [0.850, 0.968] | 0.910 ± 0.033 [0.849, 0.966] | 0.118 ± 0.022 [0.082, 0.156] | 0.119 ± 0.025 [0.079, 0.170] | 0.382 ± 0.056 [0.279, 0.485] |
+| Logistic Regression (`non_invasive_11`) | `{'0.01': 1, '0.1': 32, '1.0': 17, '10.0': 0}` | 0.875 ± 0.037 [0.799, 0.940] | 0.869 ± 0.040 [0.780, 0.933] | 0.145 ± 0.021 [0.116, 0.189] | 0.120 ± 0.025 [0.077, 0.163] | 0.449 ± 0.054 [0.355, 0.556] |
+
+### 2b. Fixed-`C` `10×5` CV Comparison (`C` Selected on `X_train` 242, Benchmark Including RF)
+
+| Model | ROC-AUC (Mean ± SD [50-fold range]) | AP (`average_precision_score`) | Brier | 10-Bin ECE | Log-Loss |
 |---|---|---|---|---|---|
 | Logistic Regression (`full_13`, C=1.0) | 0.914 ± 0.032 [0.847, 0.964] | 0.913 ± 0.034 [0.852, 0.966] | 0.115 ± 0.024 [0.076, 0.160] | 0.113 ± 0.022 [0.071, 0.152] | 0.373 ± 0.067 [0.260, 0.504] |
 | Random Forest (`full_13`, tuned benchmark) | 0.912 ± 0.034 [0.837, 0.965] | 0.909 ± 0.037 [0.835, 0.962] | 0.123 ± 0.018 [0.097, 0.162] | 0.124 ± 0.028 [0.074, 0.181] | 0.395 ± 0.044 [0.330, 0.493] |
 | Logistic Regression (`non_invasive_11`, C=0.1) | 0.879 ± 0.035 [0.815, 0.940] | 0.873 ± 0.039 [0.800, 0.933] | 0.143 ± 0.019 [0.113, 0.173] | 0.119 ± 0.023 [0.079, 0.158] | 0.444 ± 0.046 [0.367, 0.515] |
 
-**Nested `10×5` CV Verification (inner 5-fold `C` grid inside every outer fold):** `full_13` ROC-AUC = `0.912 ± 0.033` (vs fixed `C=1.0`: `0.914 ± 0.032`, selected `C` counts `{'0.01': 0, '0.1': 28, '1.0': 22, '10.0': 0}`); `non_invasive_11` ROC-AUC = `0.875 ± 0.037` (vs fixed `C=0.1`: `0.879 ± 0.035`, selected `C` counts `{'0.01': 1, '0.1': 32, '1.0': 17, '10.0': 0}`).
+## 3. Held-Out Cleveland Test Set (`test_61`, N=61) — Uncertainty & Calibration
 
-## 3. Held-Out Cleveland Test Set (`test_61`, N=61) & Calibration
+Evaluated once using the final models fitted strictly on `X_train` (`N=242`). Record-level percentile bootstrap (`B=2000`, `seed=42`) quantifies finite-sample uncertainty on `N=61` alongside exact Wilson 95% score CIs at the `0.50` binary cutoff.
 
-| Model | ROC-AUC | PR-AUC | Brier | 10-Bin ECE | Log-Loss | Recall @0.5 | Precision @0.5 | TN / FP / FN / TP |
-|---|---|---|---|---|---|---|---|---|
-| Logistic Regression (`full_13`) | 0.9665 | 0.9634 | 0.0797 | 0.0825 | 0.2595 | 0.9286 | 0.8387 | 28 / 5 / 2 / 26 |
-| Random Forest (`full_13`) | 0.9545 | 0.9463 | 0.1023 | 0.1042 | 0.3475 | 0.8929 | 0.8065 | 27 / 6 / 3 / 25 |
-| Logistic Regression (`non_invasive_11`) | 0.9589 | 0.9462 | 0.1036 | 0.1632 | 0.3548 | 0.8571 | 0.8889 | 30 / 3 / 4 / 24 |
+### 3a. Discrimination & Calibration (`B=2000`, `seed=42` Bootstrap 95% CI)
 
-### Held-Out `test_61` 10-Bin Reliability Table (`logreg_full_13` & `logreg_non_invasive_11`)
+| Model | Valid Resamples (AUC / Brier) | ROC-AUC [95% Boot CI] | AP (`average_precision`) [95% Boot CI] | Brier [95% Boot CI] | 10-Bin ECE | Log-Loss |
+|---|---|---|---|---|---|---|
+| Logistic Regression (`full_13`) | `2000` / `2000` | 0.9665 `[0.923, 0.996]` | 0.9634 `[0.910, 0.995]` | 0.0797 `[0.045, 0.121]` | 0.0825 | 0.2595 |
+| Random Forest (`full_13`) | `2000` / `2000` | 0.9545 `[0.901, 0.991]` | 0.9463 `[0.873, 0.991]` | 0.1023 `[0.072, 0.136]` | 0.1042 | 0.3475 |
+| Logistic Regression (`non_invasive_11`) | `2000` / `2000` | 0.9589 `[0.903, 0.995]` | 0.9462 `[0.870, 0.994]` | 0.1036 `[0.075, 0.136]` | 0.1632 | 0.3548 |
+
+### 3b. Held-Out `test_61` Binary Threshold (`0.50`) Confusion Matrix & Wilson 95% CIs
+
+| Model | Confusion Matrix (`TN / FP / FN / TP`) | Sensitivity (`TP/(TP+FN)`) [Wilson 95% CI] | Specificity (`TN/(TN+FP)`) [Wilson 95% CI] | PPV (`TP/(TP+FP)`) [Wilson 95% CI] | NPV (`TN/(TN+FN)`) [Wilson 95% CI] |
+|---|---|---|---|---|---|
+| Logistic Regression (`full_13`) | `28 / 5 / 2 / 26` | 0.929 (`26/28`) `[0.774, 0.980]` | 0.848 (`28/33`) `[0.691, 0.933]` | 0.839 (`26/31`) `[0.674, 0.929]` | 0.933 (`28/30`) `[0.787, 0.982]` |
+| Random Forest (`full_13`) | `27 / 6 / 3 / 25` | 0.893 (`25/28`) `[0.728, 0.963]` | 0.818 (`27/33`) `[0.656, 0.914]` | 0.806 (`25/31`) `[0.637, 0.908]` | 0.900 (`27/30`) `[0.744, 0.965]` |
+| Logistic Regression (`non_invasive_11`) | `30 / 3 / 4 / 24` | 0.857 (`24/28`) `[0.685, 0.943]` | 0.909 (`30/33`) `[0.764, 0.969]` | 0.889 (`24/27`) `[0.719, 0.961]` | 0.882 (`30/34`) `[0.734, 0.953]` |
+
+### 3c. Held-Out `test_61` 10-Bin Reliability Table (`logreg_full_13` & `logreg_non_invasive_11`)
+
+Bin definition: `10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.`
 
 | Prob Bin | Full-13 Count | Full-13 Mean Pred | Full-13 Obs Freq | Non-Inv Count | Non-Inv Mean Pred | Non-Inv Obs Freq |
 |---|---|---|---|---|---|---|
@@ -54,7 +85,7 @@ All preprocessing steps (median/mode imputation, standardization, one-hot encodi
 
 ## 5. Mode-Imputation False-Reassurance Trap (`ca`/`thal` Missing)
 
-In `full_13`, mode imputation fills missing `ca` with `0.0` (`coef = -1.4986`) and missing `thal` with `3.0` (`coef = -0.5402`). Together they shift log-odds by **`-2.0389`** (multiplying odds by `0.130x`).
+In `full_13`, mode imputation fills missing `ca` with `0.0` (`coef = -1.4986`) and missing `thal` with `3.0` (`coef = -0.5402`). Their sum inside `full_13` is **`-2.0389`** (multiplying implied odds by `0.130x` when `ca=0` & `thal=3` are silently assumed; note this is the sum of category weights inside `full_13`, not a fixed constant offset between `full_13` and `non_invasive_11`).
 
 - On the `28` positive patients in `test_61` when `ca` and `thal` are masked (`NaN`):
   - True `full_13` (observed `ca`/`thal`): recall = `0.9286` (FN = `2`), mean prob = `0.8492`
@@ -62,11 +93,13 @@ In `full_13`, mode imputation fills missing `ca` with `0.0` (`coef = -1.4986`) a
   - Safe `non_invasive_11` (auto-routed when `ca`/`thal` missing): recall = `0.8571` (FN = `4`), mean prob = `0.7141`
 - Symptomatic high-risk profile (`high_risk_non_invasive` preset): naive mode-imputed `full_13` drops to **`90.1%`**, whereas auto-routed `non_invasive_11` retains **`94.5%`** (and with confirmed `ca=2, thal=7`, `full_13` gives `99.7%`).
 
-## 6. Collinearity & Referral-Bias Analysis (`full_13` vs Cleveland Cohort)
+## 6. Descriptive Associations, Collinearity & Referral Bias (Non-Causal)
 
-- **Why `num__age` is slightly negative (`-0.0609`) in `full_13`:** Univariately, older age strongly *increases* risk in Cleveland (`Pearson r = +0.2231`, `p = 8.96e-05`, univariate standardized `LogReg` coef = `+0.4301`). However, age correlates positively with `ca` (`r = +0.363`), `trestbps` (`r = +0.285`), and `oldpeak` (`r = +0.204`), and negatively with `thalach` (`r = -0.394`). Once fluoroscopy (`ca`), thallium scan (`thal`), blood pressure, and peak heart rate are conditioned on simultaneously in `N=242` training rows, the residual partial slope on age becomes slightly negative (`-0.0609`), and similarly stays tiny (`+0.1344`) in `non_invasive_11`.
-- **Why `cat__fbs_1.0` is slightly negative (`-0.1033`):** Only `45/303` Cleveland patients have `fbs > 120 mg/dl`, with essentially identical disease prevalence (`fbs=0`: `0.453`, `fbs=1`: `0.489`, Fisher `p = 0.746`), so the small negative weight reflects sampling noise rather than any protective effect of hyperglycemia.
-- **Angiography referral bias on chest pain (`cp=4`):**
+> **Descriptive Non-Causal Interpretation:** Coefficients, `Δz` breakdowns, and What-If sliders describe statistical associations inside Cleveland's referred catheterization sample; changing a feature in What-If moves the **model's statistical output**, **not** a clinical intervention outcome or causal risk reduction.
+
+- **Conditional association of `num__age` (`-0.0609` in `full_13`):** Univariately, older age correlates positively with the disease label in Cleveland (`Pearson r = +0.2231`, `p = 8.96e-05`, univariate standardized `LogReg` coef = `+0.4301`). However, age also correlates positively with `ca` (`r = +0.363`), `trestbps` (`r = +0.285`), and `oldpeak` (`r = +0.204`), and negatively with `thalach` (`r = -0.394`). When fluoroscopy (`ca`), thallium scan (`thal`), resting BP, and exercise stress markers are held constant in `N=242` training rows, the residual partial slope on age is `-0.0609` (`+0.1344` in `non_invasive_11`) — purely an artifact of multivariable conditioning, never evidence that aging is protective.
+- **Descriptive slope on `cat__fbs_1.0` (`-0.1033`):** Only `45/303` Cleveland patients had `fbs > 120 mg/dl`, with nearly equal disease prevalence (`fbs=0`: `0.453`, `fbs=1`: `0.489`, Fisher `p = 0.746`), reflecting sampling noise rather than any clinical effect of blood glucose.
+- **Referral-cohort chest pain (`cp=4`) association:**
 
 | `cp` Code | Description | Cleveland N | Disease Cases | Prevalence | `full_13` coef | `non_invasive_11` coef |
 |---|---|---|---|---|---|---|
@@ -75,32 +108,74 @@ In `full_13`, mode imputation fills missing `ca` with `0.0` (`coef = -1.4986`) a
 | `3` | Non-anginal pain | 86 | 18 | 0.209 | `-0.5748` | `-0.3266` |
 | `4` | Asymptomatic | 144 | 105 | 0.729 | `+1.0306` | `+0.6861` |
 
-Patients coded `cp=4` (asymptomatic) in a catheterization lab cohort were referred due to other abnormal clinical findings (silent ischemia / positive stress test), producing high disease prevalence and a strongly positive weight—an ascertainment artifact specific to referred clinical cohorts.
+Asymptomatic patients (`cp=4`) in this angiography cohort were selected for catheterization via abnormal non-pain findings (silent ischemia / positive stress test), elevating sample disease prevalence and model weight — an institutional ascertainment property.
 
 ## 7. Zero-Retraining External Validation (UCI Hungarian, Switzerland, VA Long Beach)
 
-Cleveland-trained `non_invasive_11` (`C=0.1`) was applied **with zero retraining** to three independent UCI hospitals (cached in `data/external/`). Because Switzerland (`123/123` = 100%) and VA Long Beach (`49/200` = 24.5%) encode missing serum cholesterol as `0`, and VA Long Beach has `1` impossible `trestbps == 0` entry, we report **both** raw `?`-only parsing and cleaned `chol/trestbps == 0 -> NaN` (imputed to Cleveland training medians `244.5` and `130.0`).
+Cleveland-trained `non_invasive_11` (`C=0.1`) was applied **with zero retraining** to three external UCI hospitals across three distinct protocols: (1) **Raw** (`? -> NaN`, Cleveland median/mode imputed), (2) **Cleaned** (`chol/trestbps == 0 -> NaN`, imputed), and (3) **Form-Eligible 11/11** (all 11 required features observed & within form bounds pre-imputation, `0%` imputation).
 
-### 7a. Cohort Profiles & Missingness Audit
+### 7a. Cohort Profiles, Missingness & Pre-Imputation Form-Eligible Coverage
 
-| Cohort | N | Positives (Prevalence) | `ca` Missing | `thal` Missing | `slope` Missing | `chol == 0` | `trestbps == 0` |
-|---|---|---|---|---|---|---|---|
-| UCI Hungarian | 294 | 106 (0.361) | 99.0% | 90.5% | 64.6% | 0 (0.0%) | 0 (0.0%) |
-| UCI Switzerland | 123 | 115 (0.935) | 95.9% | 42.3% | 13.8% | 123 (100.0%) | 0 (0.0%) |
-| UCI VA Long Beach | 200 | 149 (0.745) | 99.0% | 83.0% | 51.0% | 49 (24.5%) | 1 (0.5%) |
-| Pooled External | 617 | 370 (0.600) | 98.4% | 78.4% | 50.1% | 172 (27.9%) | 1 (0.2%) |
+| Cohort | Total N (Pos / Neg / Prev) | Complete 11/11 | Form-Eligible 11/11 (Pos / Neg / Prev) | Excl: Missing-11 Only | Excl: Bounds/Cat Only | Excl: Both | `chol == 0` | `trestbps == 0` |
+|---|---|---|---|---|---|---|---|---|
+| UCI Hungarian | 294 (106+ / 188- / 0.361) | 95 (32.3%) | 94/294 (32.0% · 67+ / 27- · 0.713) | 198 | 1 | 1 | 0 (0.0%) | 0 (0.0%) |
+| UCI Switzerland | 123 (115+ / 8- / 0.935) | 0 (0.0%) | 0/123 (0.0% · 0+ / 0- · N/A) | 112 | 0 | 11 | 123 (100.0%) | 0 (0.0%) |
+| UCI VA Long Beach | 200 (149+ / 51- / 0.745) | 64 (32.0%) | 64/200 (32.0% · 54+ / 10- · 0.844) | 135 | 0 | 1 | 49 (24.5%) | 1 (0.5%) |
+| Pooled External | 617 (370+ / 247- / 0.600) | 159 (25.8%) | 158/617 (25.6% · 121+ / 37- · 0.766) | 445 | 1 | 13 | 172 (27.9%) | 1 (0.2%) |
 
-### 7b. Zero-Retraining Performance (`non_invasive_11`)
+### 7b. Feature Imputation Rates Under Each External Evaluation Variant
 
-| Cohort | Variant | ROC-AUC | PR-AUC | Brier | 10-Bin ECE | Log-Loss | Mean Pred Prob vs True Prev |
-|---|---|---|---|---|---|---|---|
-| UCI Hungarian | Raw (`?` -> NaN) | 0.8913 | 0.8531 | 0.1259 | 0.0793 | 0.4074 | 0.410 vs 0.361 |
-| UCI Hungarian | Cleaned (`chol/trestbps=0` -> NaN) | 0.8913 | 0.8531 | 0.1259 | 0.0793 | 0.4074 | 0.410 vs 0.361 |
-| UCI Switzerland | Raw (`?` -> NaN) | 0.7620 | 0.9790 | 0.2711 | 0.4347 | 0.7573 | 0.500 vs 0.935 |
-| UCI Switzerland | Cleaned (`chol/trestbps=0` -> NaN) | 0.7620 | 0.9790 | 0.1708 | 0.3044 | 0.5131 | 0.632 vs 0.935 |
-| UCI VA Long Beach | Raw (`?` -> NaN) | 0.7284 | 0.8764 | 0.1996 | 0.1585 | 0.5832 | 0.586 vs 0.745 |
-| UCI VA Long Beach | Cleaned (`chol/trestbps=0` -> NaN) | 0.7442 | 0.8813 | 0.1836 | 0.1243 | 0.5446 | 0.621 vs 0.745 |
-| Pooled External | Raw (`?` -> NaN) | 0.8302 | 0.8717 | 0.1787 | 0.1145 | 0.5341 | 0.485 vs 0.600 |
-| Pooled External | Cleaned (`chol/trestbps=0` -> NaN) | 0.8649 | 0.8947 | 0.1536 | 0.0914 | 0.4729 | 0.522 vs 0.600 |
+| Cohort | Variant | `trestbps` imp | `chol` imp | `fbs` imp | `restecg` imp | `thalach` imp | `exang` imp | `oldpeak` imp | `slope` imp |
+|---|---|---|---|---|---|---|---|---|---|
+| UCI Hungarian | Raw | 0.3% | 7.8% | 2.7% | 0.3% | 0.3% | 0.3% | 0.0% | 64.6% |
+| UCI Hungarian | Cleaned (`0->NaN`) | 0.3% | 7.8% | 2.7% | 0.3% | 0.3% | 0.3% | 0.0% | 64.6% |
+| UCI Hungarian | Form-Eligible (11/11) | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| UCI Switzerland | Raw | 1.6% | 0.0% | 61.0% | 0.8% | 0.8% | 0.8% | 4.9% | 13.8% |
+| UCI Switzerland | Cleaned (`0->NaN`) | 1.6% | 100.0% | 61.0% | 0.8% | 0.8% | 0.8% | 4.9% | 13.8% |
+| UCI Switzerland | Form-Eligible (11/11) | N/A (empty) | N/A (empty) | N/A (empty) | N/A (empty) | N/A (empty) | N/A (empty) | N/A (empty) | N/A (empty) |
+| UCI VA Long Beach | Raw | 28.0% | 3.5% | 3.5% | 0.0% | 26.5% | 26.5% | 28.0% | 51.0% |
+| UCI VA Long Beach | Cleaned (`0->NaN`) | 28.5% | 28.0% | 3.5% | 0.0% | 26.5% | 26.5% | 28.0% | 51.0% |
+| UCI VA Long Beach | Form-Eligible (11/11) | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| Pooled External | Raw | 9.6% | 4.9% | 14.6% | 0.3% | 8.9% | 8.9% | 10.0% | 50.1% |
+| Pooled External | Cleaned (`0->NaN`) | 9.7% | 32.7% | 14.6% | 0.3% | 8.9% | 8.9% | 10.0% | 50.1% |
+| Pooled External | Form-Eligible (11/11) | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
 
-**Interpretation of Domain & Calibration Shift:** Discrimination (`ROC-AUC`) on Hungarian (`0.8913`) remains strong without retraining, and pooled external ROC-AUC improves from `0.8302` to `0.8649` when coding impossible `chol/trestbps == 0` entries as missing rather than severe negative z-scores. However, calibration degrades severely in Switzerland (`93.5%` disease prevalence) and VA Long Beach (`74.5%` prevalence) because Cleveland's `45.9%` prior intercept under-predicts risk in higher-prevalence referral hospitals (cleaned mean predicted probability `0.632` vs `0.935` in Switzerland, and `0.621` vs `0.745` in VA Long Beach), confirming why uncalibrated external deployment without site-specific intercept recalibration is unsafe.
+### 7c. Zero-Retraining Discrimination & Calibration (`non_invasive_11`, `B=2000`, `seed=42`)
+
+| Cohort | Variant | N (Pos/Neg) | Valid Boot (AUC / Brier) | ROC-AUC [95% Boot CI] | AP [95% Boot CI] | Brier [95% Boot CI] | 10-Bin ECE | Log-Loss | Mean Pred vs True Prev |
+|---|---|---|---|---|---|---|---|---|---|
+| UCI Hungarian | Raw (`?` -> NaN) | 294 (106+ / 188-) | `2000` / `2000` | 0.8913 `[0.851, 0.929]` | 0.8531 `[0.791, 0.909]` | 0.1259 `[0.107, 0.145]` | 0.0793 | 0.4074 | 0.410 vs 0.361 |
+| UCI Hungarian | Cleaned (`chol/trestbps=0` -> NaN) | 294 (106+ / 188-) | `2000` / `2000` | 0.8913 `[0.851, 0.929]` | 0.8531 `[0.791, 0.909]` | 0.1259 `[0.107, 0.145]` | 0.0793 | 0.4074 | 0.410 vs 0.361 |
+| UCI Hungarian | Form-Eligible (11/11 valid) | 94 (67+ / 27-) | `2000` / `2000` | 0.8596 `[0.770, 0.934]` | 0.9323 `[0.866, 0.978]` | 0.1344 `[0.099, 0.176]` | 0.0478 | 0.4253 | 0.686 vs 0.713 |
+| UCI Switzerland | Raw (`?` -> NaN) | 123 (115+ / 8-) | `2000` / `2000` | 0.7620 `[0.585, 0.913]` | 0.9790 `[0.954, 0.996]` | 0.2711 `[0.233, 0.310]` | 0.4347 | 0.7573 | 0.500 vs 0.935 |
+| UCI Switzerland | Cleaned (`chol/trestbps=0` -> NaN) | 123 (115+ / 8-) | `2000` / `2000` | 0.7620 `[0.585, 0.913]` | 0.9790 `[0.954, 0.996]` | 0.1708 `[0.140, 0.203]` | 0.3044 | 0.5131 | 0.632 vs 0.935 |
+| UCI Switzerland | Form-Eligible (11/11 valid) | 0 (0+ / 0-) | `0` / `0` | N/A | N/A | N/A | N/A | N/A | N/A (empty subset) |
+| UCI VA Long Beach | Raw (`?` -> NaN) | 200 (149+ / 51-) | `2000` / `2000` | 0.7284 `[0.647, 0.804]` | 0.8764 `[0.815, 0.928]` | 0.1996 `[0.172, 0.228]` | 0.1585 | 0.5832 | 0.586 vs 0.745 |
+| UCI VA Long Beach | Cleaned (`chol/trestbps=0` -> NaN) | 200 (149+ / 51-) | `2000` / `2000` | 0.7442 `[0.658, 0.818]` | 0.8813 `[0.819, 0.932]` | 0.1836 `[0.159, 0.210]` | 0.1243 | 0.5446 | 0.621 vs 0.745 |
+| UCI VA Long Beach | Form-Eligible (11/11 valid) | 64 (54+ / 10-) | `2000` / `2000` | 0.6778 `[0.458, 0.877]` | 0.9087 `[0.813, 0.981]` | 0.1169 `[0.069, 0.171]` | 0.0468 | 0.3939 | 0.810 vs 0.844 |
+| Pooled External | Raw (`?` -> NaN) | 617 (370+ / 247-) | `2000` / `2000` | 0.8302 `[0.797, 0.862]` | 0.8717 `[0.836, 0.904]` | 0.1787 `[0.163, 0.194]` | 0.1145 | 0.5341 | 0.485 vs 0.600 |
+| Pooled External | Cleaned (`chol/trestbps=0` -> NaN) | 617 (370+ / 247-) | `2000` / `2000` | 0.8649 `[0.835, 0.893]` | 0.8947 `[0.862, 0.924]` | 0.1536 `[0.139, 0.168]` | 0.0914 | 0.4729 | 0.522 vs 0.600 |
+| Pooled External | Form-Eligible (11/11 valid) | 158 (121+ / 37-) | `2000` / `2000` | 0.8186 `[0.728, 0.899]` | 0.9228 `[0.867, 0.968]` | 0.1273 `[0.098, 0.159]` | 0.0473 | 0.4126 | 0.736 vs 0.766 |
+
+### 7d. External `@0.50` Classification Ratios & Wilson 95% CIs
+
+| Cohort | Variant | TN / FP / FN / TP | Sensitivity (`TP/(TP+FN)`) [Wilson CI] | Specificity (`TN/(TN+FP)`) [Wilson CI] | PPV [Wilson CI] | NPV [Wilson CI] |
+|---|---|---|---|---|---|---|
+| UCI Hungarian | Raw | `168 / 20 / 27 / 79` | 0.745 (`79/106`) `[0.655, 0.819]` | 0.894 (`168/188`) `[0.841, 0.930]` | 0.798 (`79/99`) `[0.708, 0.865]` | 0.862 (`168/195`) `[0.806, 0.903]` |
+| UCI Hungarian | Cleaned | `168 / 20 / 27 / 79` | 0.745 (`79/106`) `[0.655, 0.819]` | 0.894 (`168/188`) `[0.841, 0.930]` | 0.798 (`79/99`) `[0.708, 0.865]` | 0.862 (`168/195`) `[0.806, 0.903]` |
+| UCI Hungarian | Form-Eligible (11/11) | `16 / 11 / 7 / 60` | 0.896 (`60/67`) `[0.800, 0.948]` | 0.593 (`16/27`) `[0.407, 0.755]` | 0.845 (`60/71`) `[0.743, 0.911]` | 0.696 (`16/23`) `[0.491, 0.844]` |
+| UCI Switzerland | Raw | `7 / 1 / 50 / 65` | 0.565 (`65/115`) `[0.474, 0.652]` | 0.875 (`7/8`) `[0.529, 0.978]` | 0.985 (`65/66`) `[0.919, 0.997]` | 0.123 (`7/57`) `[0.061, 0.232]` |
+| UCI Switzerland | Cleaned | `5 / 3 / 28 / 87` | 0.757 (`87/115`) `[0.671, 0.826]` | 0.625 (`5/8`) `[0.306, 0.863]` | 0.967 (`87/90`) `[0.907, 0.989]` | 0.152 (`5/33`) `[0.067, 0.309]` |
+| UCI Switzerland | Form-Eligible (11/11) | N/A | N/A (`0/0`) | N/A (`0/0`) | N/A (`0/0`) | N/A (`0/0`) |
+| UCI VA Long Beach | Raw | `33 / 18 / 41 / 108` | 0.725 (`108/149`) `[0.648, 0.790]` | 0.647 (`33/51`) `[0.510, 0.764]` | 0.857 (`108/126`) `[0.785, 0.908]` | 0.446 (`33/74`) `[0.338, 0.559]` |
+| UCI VA Long Beach | Cleaned | `31 / 20 / 28 / 121` | 0.812 (`121/149`) `[0.742, 0.867]` | 0.608 (`31/51`) `[0.471, 0.730]` | 0.858 (`121/141`) `[0.791, 0.906]` | 0.525 (`31/59`) `[0.400, 0.647]` |
+| UCI VA Long Beach | Form-Eligible (11/11) | `2 / 8 / 1 / 53` | 0.981 (`53/54`) `[0.902, 0.997]` | 0.200 (`2/10`) `[0.057, 0.510]` | 0.869 (`53/61`) `[0.762, 0.932]` | 0.667 (`2/3`) `[0.208, 0.939]` |
+| Pooled External | Raw | `208 / 39 / 118 / 252` | 0.681 (`252/370`) `[0.632, 0.727]` | 0.842 (`208/247`) `[0.791, 0.882]` | 0.866 (`252/291`) `[0.822, 0.900]` | 0.638 (`208/326`) `[0.585, 0.688]` |
+| Pooled External | Cleaned | `204 / 43 / 83 / 287` | 0.776 (`287/370`) `[0.730, 0.815]` | 0.826 (`204/247`) `[0.774, 0.868]` | 0.870 (`287/330`) `[0.829, 0.902]` | 0.711 (`204/287`) `[0.656, 0.760]` |
+| Pooled External | Form-Eligible (11/11) | `18 / 19 / 8 / 113` | 0.934 (`113/121`) `[0.875, 0.966]` | 0.486 (`18/37`) `[0.334, 0.641]` | 0.856 (`113/132`) `[0.786, 0.906]` | 0.692 (`18/26`) `[0.500, 0.835]` |
+
+### 7e. Interpretation of Switzerland Gap, Data Scarcity, Pooling Limits & Selection Bias
+
+- **Calibration vs. Ranking Discrimination in Switzerland (`N=123`, `115+ / 8-`):** In Switzerland, ranking discrimination (`ROC-AUC = 0.7620`, wide bootstrap CI due to having only **`8` negative patients**) is distinct from probability calibration: the uncalibrated mean model output is **`63.2%`** whereas the observed positive label share is **`93.5%`** (a gap exceeding 30 percentage points). Zero rows (`0/123`) qualify under `form_eligible_11` because `100%` record `chol = 0` (`-> NaN`), and `11` rows also carry negative `oldpeak`. Candidate contributors include severe referral base-rate shift (`93.5%` vs Cleveland `45.9%`), `100%` cholesterol missingness/imputation, potential site-specific measurement/coding differences, and applying Cleveland's prior intercept without local recalibration — **these observational findings do not isolate a single causal factor without targeted sensitivity experiments**.
+- **Small Negative-Class Sizes & Scarcity:** Small negative counts (`8` in Switzerland, `10` in VA `form_eligible_11`, `27` in Hungarian `form_eligible_11`, and empty `0/123` in Switzerland eligible) inflate confidence-interval widths on Specificity, NPV, and bootstrap ROC-AUC. Undefined cells (`0/0` or single-class/empty slices) are reported explicitly as `N/A`.
+- **Non-Causality of Coverage/Variant Differences & Pooling Limits:** Pooling three heterogeneous referral centers (`36.1%` Hungarian, `93.5%` Switzerland, `74.5%` VA) can artificially raise pooled ROC-AUC (`0.8649` cleaned vs `0.8913` / `0.7620` / `0.7442`) via between-hospital prevalence separation. Likewise, restricting to `158/617` form-eligible rows shifts pooled ROC-AUC from `0.8649` to `0.8186` due to **differential hospital dropout and case-mix selection** (Switzerland drops out `0/123`; Hungarian loses mostly lower-risk missing-`slope` rows), **not** as a causal measure of imputation efficacy.
