@@ -16,7 +16,7 @@
   - `full_13` (`28` ویژگی رمزگذاری‌شده، `C=1.0`): هر ۱۳ ورودی شامل `ca` و `thal`.
   - `non_invasive_11` (`21` ویژگی رمزگذاری‌شده، `C=0.1`): بدون `ca` و `thal`؛ ولی **متغیرهای تست ورزش و نوار قلب** (`thalach`، `exang`، `oldpeak`، `slope`، `restecg`) همچنان در آن لحاظ می‌شوند.
   - در حالت خودکار (`mode="auto"` / پیش‌فرض)، اگر `ca` یا `thal` روی «آزمایش نشده / نامشخص» (`null`) باشد، محاسبه به `non_invasive_11` هدایت می‌شود تا از فرض پنهانی `ca=0` و `thal=3` در `full_13` جلوگیری شود.
-- **آفلاین و بدون ذخیره‌سازی:** شناسهٔ بسته **`ir.biovanta.heartrisk`** در `android_app/android/app/build.gradle.kts` تعریف شده و فایل `AndroidManifest.xml` نسخهٔ release هیچ مجوز `INTERNET` یا پلاگین ذخیره‌سازی روی دیسک ندارد.
+- **آفلاین و بدون ذخیره‌سازی:** شناسهٔ بسته **`ir.biovanta.heartrisk`** در `android_app/android/app/build.gradle.kts` تعریف شده و فایل `AndroidManifest.xml` ضمن غیرفعال‌کردن پشتیبان‌گیری خودکار (`android:allowBackup="false"`)، در نسخهٔ release هیچ مجوز `INTERNET` یا پلاگین ذخیره‌سازی روی دیسک ندارد.
 
 ---
 

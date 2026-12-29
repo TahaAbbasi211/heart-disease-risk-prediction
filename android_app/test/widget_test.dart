@@ -12,6 +12,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -604,5 +605,109 @@ void main() {
     await checkModeThemeAndViewport('en', ThemeMode.light);
     await checkModeThemeAndViewport('fa', ThemeMode.light);
     await checkModeThemeAndViewport('fa', ThemeMode.dark);
+  });
+
+  testWidgets(
+      'What-If switch is disabled when non-invasive, dock has selected semantics, and Lab card shows @0.50 & external CIs',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(430, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(HeartRiskApp(model: model));
+    await tester.pumpAndSettle();
+
+    // Dock semantics expose selected state
+    final handle = tester.ensureSemantics();
+    try {
+      final assessSem = tester.getSemantics(find.byKey(const ValueKey('nav_assess')));
+      expect(assessSem.flagsCollection.isSelected, Tristate.isTrue);
+    } finally {
+      handle.dispose();
+    }
+
+    // Non-invasive preset -> What-If invasive switch must be disabled with helper note
+    final deckScrollable = find.descendant(
+      of: find.byKey(const ValueKey('preset_deck')),
+      matching: find.byType(Scrollable),
+    );
+    Future<void> scrollDeck(Finder target) async {
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const ValueKey('preset_deck'))),
+        alignment: 0.4,
+      );
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 12; i++) {
+        if (target.evaluate().isNotEmpty) {
+          final cx = tester.getRect(target).center.dx;
+          if (cx >= 32 && cx <= 398) return;
+          await tester.drag(deckScrollable, Offset(cx < 32 ? 220.0 : -220.0, 0));
+        } else {
+          await tester.drag(deckScrollable, const Offset(-220.0, 0));
+        }
+        await tester.pumpAndSettle();
+      }
+    }
+
+    final hiNiFinder = find.byKey(const ValueKey('preset_high_risk_non_invasive'));
+    await scrollDeck(hiNiFinder);
+    await tester.tap(hiNiFinder);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('nav_explain')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('switch_what_if_invasive')),
+      300.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final disabledSwitch = tester.widget<Switch>(
+      find.byKey(const ValueKey('switch_what_if_invasive')),
+    );
+    expect(disabledSwitch.onChanged, isNull);
+    expect(
+      find.byKey(const ValueKey('what_if_invasive_disabled_note')),
+      findsOneWidget,
+    );
+
+    // Full-13 preset -> What-If invasive switch must be enabled
+    await tester.tap(find.byKey(const ValueKey('nav_assess')));
+    await tester.pumpAndSettle();
+    final hiFullFinder = find.byKey(const ValueKey('preset_high_risk_full'));
+    await scrollDeck(hiFullFinder);
+    await tester.tap(hiFullFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav_explain')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('switch_what_if_invasive')),
+      300.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final enabledSwitch = tester.widget<Switch>(
+      find.byKey(const ValueKey('switch_what_if_invasive')),
+    );
+    expect(enabledSwitch.onChanged, isNotNull);
+    expect(
+      find.byKey(const ValueKey('what_if_invasive_disabled_note')),
+      findsNothing,
+    );
+
+    // Lab & Info tab renders @0.50 sensitivity/specificity and external bootstrap CIs
+    await tester.tap(find.byKey(const ValueKey('nav_lab')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('0.929 (26/28)'),
+      200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('0.929 (26/28)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('0.8913 [0.851, 0.929]'),
+      300.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('0.8913 [0.851, 0.929]'), findsOneWidget);
   });
 }

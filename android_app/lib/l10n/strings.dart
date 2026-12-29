@@ -156,6 +156,8 @@ const Map<String, String> kEnglishStrings = <String, String>{
   'whatIfSimulated': 'What-If',
   'whatIfDelta': 'Delta',
   'whatIfInvasiveToggle': 'Mask ca & thal as Unknown (route to non_invasive_11)',
+  'whatIfInvasiveDisabledNote':
+      'Already running non_invasive_11 (ca/thal unavailable or excluded) — unmasking requires Full 13 with observed ca & thal.',
   'whatIfReset': 'Reset sliders',
   'caveatTitle': 'Understanding counter-intuitive weights (age, fbs, cp=4)',
   'caveatBody':
@@ -187,6 +189,10 @@ const Map<String, String> kEnglishStrings = <String, String>{
   'labNestedCvCol': 'Nested 10×5',
   'labRepCvCol': '10×5 CV',
   'labTest61Col': 'Test (61)',
+  'labSens05Label': '@0.50 Sensitivity',
+  'labSpec05Label': '@0.50 Specificity',
+  'labPpv05Label': '@0.50 PPV',
+  'labNpv05Label': '@0.50 NPV',
   'labTrainCvFmt': '5-fold train CV ROC-AUC (N=242): {mean} ± {std} · C={c} · {dims} features',
   'labExternalTitle': 'Zero-Retraining UCI External Validation',
   'labExternalNote':
@@ -351,6 +357,8 @@ const Map<String, String> kPersianStrings = <String, String>{
   'whatIfSimulated': 'شبیه‌سازی',
   'whatIfDelta': 'تغییر',
   'whatIfInvasiveToggle': 'نامشخص کردن ca و thal (مسیر non_invasive_11)',
+  'whatIfInvasiveDisabledNote':
+      'هم‌اکنون مدل غیرتهاجمی 11 فعال است (ca/thal نامشخص یا حذف شده‌اند)؛ برای بازگشت به مدل کامل باید هر دو تست در حالت ۱۳ ویژگی مقدار داشته باشند.',
   'whatIfReset': 'بازنشانی اسلایدرها',
   'caveatTitle': 'توضیح ضرایب هم‌خطی و سوگیری ارجاع (age، fbs، cp=4)',
   'caveatBody':
@@ -382,6 +390,10 @@ const Map<String, String> kPersianStrings = <String, String>{
   'labNestedCvCol': 'Nested 10×5',
   'labRepCvCol': 'CV 10×5',
   'labTest61Col': 'آزمون (61)',
+  'labSens05Label': 'حساسیت @0.50',
+  'labSpec05Label': 'ویژگی @0.50',
+  'labPpv05Label': 'PPV @0.50',
+  'labNpv05Label': 'NPV @0.50',
   'labTrainCvFmt': 'CV 5تایی آموزش (N=242): {mean} ± {std} · C={c} · {dims} ویژگی',
   'labExternalTitle': 'اعتبارسنجی خارجی UCI بدون بازآموزی',
   'labExternalNote':

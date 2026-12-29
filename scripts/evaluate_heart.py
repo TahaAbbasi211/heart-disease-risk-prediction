@@ -15,9 +15,14 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import optimize, stats
+from scipy.special import expit
 import sklearn
+from sklearn.base import clone
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.experimental import enable_iterative_imputer  # noqa: F401
+from sklearn.impute import IterativeImputer, SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -29,10 +34,12 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import (
     GridSearchCV,
+    ParameterGrid,
     RepeatedStratifiedKFold,
     StratifiedKFold,
 )
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, SplineTransformer, StandardScaler
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -97,6 +104,7 @@ ECE_DEFINITION = (
 )
 BOOTSTRAP_RESAMPLES = 2000
 BOOTSTRAP_SEED = 42
+DCA_CUTOFFS: tuple[float, ...] = (0.20, 0.35, 0.50, 0.65)
 
 
 def wilson_ci(
@@ -417,6 +425,623 @@ def risk_band(p: float) -> str:
     if p < 0.65:
         return "moderate"
     return "high"
+
+
+def _eval_custom_outer_fold(
+    fold_idx: int,
+    train_idx: np.ndarray,
+    val_idx: np.ndarray,
+    X: pd.DataFrame,
+    y: pd.Series,
+    builder_fn,
+    builder_kwargs: dict[str, Any],
+    param_grid: dict[str, list[Any]],
+) -> tuple[int, str, float, float, float, float, float]:
+    """Run one outer fold single-process, fitting inner prep once per inner fold."""
+    base_pipe = builder_fn(**builder_kwargs)
+    base_prep = base_pipe.named_steps["prep"]
+    base_model = base_pipe.named_steps["model"]
+    candidates = list(ParameterGrid(param_grid))
+    if not candidates:
+        raise ValueError("param_grid must yield at least one candidate.")
+    for params in candidates:
+        for key in params:
+            if not key.startswith("model__"):
+                raise ValueError(
+                    f"Pre-transformed inner CV only supports 'model__*' keys; got {key!r}."
+                )
+
+    X_outer_tr = X.iloc[train_idx]
+    y_outer_tr = y.iloc[train_idx]
+    inner_cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+    inner_folds: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    for itr, iva in inner_cv.split(X_outer_tr, y_outer_tr):
+        prep_fold = clone(base_prep)
+        Xt_tr = prep_fold.fit_transform(X_outer_tr.iloc[itr], y_outer_tr.iloc[itr])
+        Xt_va = prep_fold.transform(X_outer_tr.iloc[iva])
+        inner_folds.append(
+            (
+                Xt_tr,
+                y_outer_tr.iloc[itr].to_numpy(),
+                Xt_va,
+                y_outer_tr.iloc[iva].to_numpy(),
+            )
+        )
+
+    best_score = -math.inf
+    best_params: dict[str, Any] = candidates[0]
+    for params in candidates:
+        model_params = {k[len("model__") :]: v for k, v in params.items()}
+        fold_aucs: list[float] = []
+        for Xt_tr, yt_tr, Xt_va, yt_va in inner_folds:
+            est = clone(base_model).set_params(**model_params)
+            est.fit(Xt_tr, yt_tr)
+            fold_aucs.append(float(roc_auc_score(yt_va, est.predict_proba(Xt_va)[:, 1])))
+        mean_auc = float(np.mean(fold_aucs))
+        if mean_auc > best_score:
+            best_score = mean_auc
+            best_params = dict(params)
+
+    best_key = json.dumps(best_params, sort_keys=True)
+    final_pipe = clone(base_pipe).set_params(**best_params)
+    final_pipe.fit(X_outer_tr, y_outer_tr)
+    p_val = final_pipe.predict_proba(X.iloc[val_idx])[:, 1]
+    y_val = y.iloc[val_idx].to_numpy()
+    ece_val, _ = compute_ece_with_bins(y_val, p_val, n_bins=N_ECE_BINS)
+    return (
+        fold_idx,
+        best_key,
+        float(roc_auc_score(y_val, p_val)),
+        float(average_precision_score(y_val, p_val)),
+        float(brier_score_loss(y_val, p_val)),
+        float(ece_val),
+        float(log_loss(y_val, p_val, labels=[0, 1])),
+    )
+
+
+def summarize_custom_nested_cv(
+    builder_fn,
+    builder_kwargs: dict[str, Any],
+    param_grid: dict[str, list[Any]],
+    X: pd.DataFrame,
+    y: pd.Series,
+    outer_cv: RepeatedStratifiedKFold,
+    *,
+    method_label: str,
+) -> dict[str, Any]:
+    """Run leakage-free single-process pre-transformed Nested 10x5 CV (no loky)."""
+    splits = list(outer_cv.split(X, y))
+    fold_results = [
+        _eval_custom_outer_fold(idx, tr, va, X, y, builder_fn, builder_kwargs, param_grid)
+        for idx, (tr, va) in enumerate(splits)
+    ]
+
+    scores: dict[str, list[float]] = {
+        "roc_auc": [r[2] for r in fold_results],
+        "pr_auc": [r[3] for r in fold_results],
+        "brier": [r[4] for r in fold_results],
+        "ece_10bin": [r[5] for r in fold_results],
+        "log_loss": [r[6] for r in fold_results],
+    }
+    param_counts: dict[str, int] = {}
+    for _, best_key, *_ in fold_results:
+        param_counts[best_key] = param_counts.get(best_key, 0) + 1
+
+    summary: dict[str, Any] = {
+        "method": method_label,
+        "n_folds_total": int(len(scores["roc_auc"])),
+        "param_grid": param_grid,
+        "selected_param_counts": param_counts,
+        "fold_range_note": (
+            "Empirical 2.5-97.5% dispersion across 50 overlapping outer CV splits; "
+            "NOT an independent confidence interval for unseen populations."
+        ),
+    }
+    for metric, vals in scores.items():
+        arr = np.asarray(vals, dtype=float)
+        summary[metric] = {
+            "mean": float(arr.mean()),
+            "std": float(arr.std()),
+            "fold_range_95": [float(np.percentile(arr, 2.5)), float(np.percentile(arr, 97.5))],
+        }
+    summary["average_precision"] = dict(summary["pr_auc"])
+    return summary
+
+
+def compute_calibration_slope_and_citl(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+) -> dict[str, Any]:
+    """Compute logistic calibration slope and Calibration-in-the-Large (CITL, slope=1)."""
+    y_arr = np.asarray(y_true, dtype=int)
+    p_arr = np.asarray(y_prob, dtype=float)
+    n_total = int(len(y_arr))
+    if n_total == 0:
+        return {
+            "n": 0,
+            "n_pos": 0,
+            "n_neg": 0,
+            "observed_prevalence": None,
+            "mean_pred_prob": None,
+            "calibration_slope": None,
+            "logistic_intercept": None,
+            "citl_alpha_given_slope_1": None,
+            "undefined_reason": "Empty cohort (n == 0).",
+        }
+
+    n_pos = int(y_arr.sum())
+    n_neg = n_total - n_pos
+    obs_prev = float(y_arr.mean())
+    mean_pred = float(p_arr.mean())
+    if len(np.unique(y_arr)) < 2:
+        return {
+            "n": n_total,
+            "n_pos": n_pos,
+            "n_neg": n_neg,
+            "observed_prevalence": obs_prev,
+            "mean_pred_prob": mean_pred,
+            "calibration_slope": None,
+            "logistic_intercept": None,
+            "citl_alpha_given_slope_1": None,
+            "undefined_reason": "Single-class cohort (calibration slope and CITL logit undefined).",
+        }
+
+    p_clip = np.clip(p_arr, 1e-12, 1.0 - 1e-12)
+    z = np.log(p_clip / (1.0 - p_clip))
+    cal_lr = LogisticRegression(penalty=None, max_iter=1000).fit(z.reshape(-1, 1), y_arr)
+    slope = float(cal_lr.coef_[0, 0])
+    log_int = float(cal_lr.intercept_[0])
+
+    def _citl_obj(alpha: float) -> float:
+        return float(expit(z + alpha).mean() - obs_prev)
+
+    lo_val, hi_val = _citl_obj(-30.0), _citl_obj(30.0)
+    if lo_val * hi_val <= 0.0:
+        citl_alpha: float | None = float(optimize.brentq(_citl_obj, -30.0, 30.0, xtol=1e-12))
+    else:
+        citl_alpha = None
+
+    return {
+        "n": n_total,
+        "n_pos": n_pos,
+        "n_neg": n_neg,
+        "observed_prevalence": obs_prev,
+        "mean_pred_prob": mean_pred,
+        "calibration_slope": slope,
+        "logistic_intercept": log_int,
+        "citl_alpha_given_slope_1": citl_alpha,
+    }
+
+
+def evaluate_prior_odds_recalibration(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    *,
+    train_prevalence: float,
+) -> dict[str, Any]:
+    """Quantify uncalibrated vs. prior-odds shifted vs. CITL recalibration."""
+    cal = compute_calibration_slope_and_citl(y_true, y_prob)
+    y_arr = np.asarray(y_true, dtype=int)
+    p_arr = np.asarray(y_prob, dtype=float)
+    if cal["calibration_slope"] is None or cal["citl_alpha_given_slope_1"] is None:
+        return {
+            **cal,
+            "train_prevalence": float(train_prevalence),
+            "delta_logit_prior_odds": None,
+            "uncalibrated": None,
+            "prior_odds_recalibrated": None,
+            "citl_recalibrated": None,
+            "ece_reduction_by_prior_odds": None,
+            "residual_citl_after_prior_shift": None,
+        }
+
+    p_clip = np.clip(p_arr, 1e-12, 1.0 - 1e-12)
+    z = np.log(p_clip / (1.0 - p_clip))
+    target_prev = float(cal["observed_prevalence"])
+    train_odds = float(train_prevalence) / (1.0 - float(train_prevalence))
+    target_odds = target_prev / (1.0 - target_prev)
+    delta_prior = float(math.log(target_odds / train_odds))
+    citl_alpha = float(cal["citl_alpha_given_slope_1"])
+
+    def _prob_summary(probs: np.ndarray) -> dict[str, float]:
+        ece_val, _ = compute_ece_with_bins(y_arr, probs, n_bins=N_ECE_BINS)
+        return {
+            "mean_pred_prob": float(probs.mean()),
+            "brier": float(brier_score_loss(y_arr, probs)),
+            "ece_10bin": ece_val,
+            "log_loss": float(log_loss(y_arr, probs, labels=[0, 1])),
+        }
+
+    uncal = _prob_summary(p_arr)
+    prior_adj = _prob_summary(expit(z + delta_prior))
+    citl_adj = _prob_summary(expit(z + citl_alpha))
+
+    return {
+        **cal,
+        "train_prevalence": float(train_prevalence),
+        "delta_logit_prior_odds": delta_prior,
+        "uncalibrated": uncal,
+        "prior_odds_recalibrated": prior_adj,
+        "citl_recalibrated": citl_adj,
+        "ece_reduction_by_prior_odds": float(uncal["ece_10bin"] - prior_adj["ece_10bin"]),
+        "residual_citl_after_prior_shift": float(citl_alpha - delta_prior),
+    }
+
+
+def compute_threshold_dca_curve(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    cutoffs: tuple[float, ...] = DCA_CUTOFFS,
+) -> dict[str, Any]:
+    """Evaluate classification ratios (Wilson 95% CIs) & DCA Net Benefit across cutoffs."""
+    y_arr = np.asarray(y_true, dtype=int)
+    p_arr = np.asarray(y_prob, dtype=float)
+    n_total = int(len(y_arr))
+    if n_total == 0:
+        return {
+            "n": 0,
+            "prevalence": None,
+            "cutoffs": [],
+            "undefined_reason": "Empty slice (n == 0).",
+        }
+
+    prev = float(y_arr.mean())
+    rows: list[dict[str, Any]] = []
+    for t in cutoffs:
+        y_hat = (p_arr >= t).astype(int)
+        tn, fp, fn, tp = [int(v) for v in confusion_matrix(y_arr, y_hat, labels=[0, 1]).ravel()]
+        odds = float(t) / (1.0 - float(t))
+        nb_model = float((tp / n_total) - (fp / n_total) * odds)
+        nb_all = float(prev - (1.0 - prev) * odds)
+        nb_none = 0.0
+        nb_best_default = max(nb_all, nb_none)
+        rows.append(
+            {
+                "threshold": float(t),
+                "confusion_matrix": {"tn": tn, "fp": fp, "fn": fn, "tp": tp},
+                "sensitivity": wilson_ci(tp, tp + fn),
+                "specificity": wilson_ci(tn, tn + fp),
+                "ppv": wilson_ci(tp, tp + fp),
+                "npv": wilson_ci(tn, tn + fn),
+                "net_benefit_model": nb_model,
+                "net_benefit_treat_all": nb_all,
+                "net_benefit_treat_none": nb_none,
+                "net_benefit_over_best_default": float(nb_model - nb_best_default),
+            }
+        )
+    return {
+        "n": n_total,
+        "n_pos": int(y_arr.sum()),
+        "n_neg": n_total - int(y_arr.sum()),
+        "prevalence": prev,
+        "cutoffs": rows,
+    }
+
+
+def _clean_core11_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    X = df[CORE_11_COLS].copy()
+    X.loc[X["chol"] == 0, "chol"] = np.nan
+    X.loc[X["trestbps"] == 0, "trestbps"] = np.nan
+    y = df["target"].astype("int64")
+    return X, y
+
+
+def run_loco_cv_4_centers(center_frames: dict[str, pd.DataFrame]) -> dict[str, Any]:
+    """Leave-One-Center-Out (LOCO-CV) across all 4 cleaned UCI cohorts (non_invasive_11)."""
+    inner_cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    cleaned: dict[str, tuple[pd.DataFrame, pd.Series]] = {
+        k: _clean_core11_frame(df) for k, df in center_frames.items()
+    }
+    centers_out: dict[str, Any] = {}
+    aucs: list[float] = []
+    briers: list[float] = []
+    eces: list[float] = []
+
+    for held_key in ("cleveland", "hungarian", "switzerland", "va"):
+        train_keys = [k for k in ("cleveland", "hungarian", "switzerland", "va") if k != held_key]
+        X_tr = pd.concat([cleaned[k][0] for k in train_keys], ignore_index=True)
+        y_tr = pd.concat([cleaned[k][1] for k in train_keys], ignore_index=True)
+        X_te, y_te = cleaned[held_key]
+
+        gs = GridSearchCV(
+            make_logreg_pipeline(CAT_COLS_NON_INVASIVE, 1.0),
+            {"model__C": C_GRID},
+            cv=inner_cv,
+            scoring="roc_auc",
+            n_jobs=1,
+        ).fit(X_tr, y_tr)
+        best_c = float(gs.best_params_["model__C"])
+        p_te = gs.best_estimator_.predict_proba(X_te)[:, 1]
+        y_te_arr = y_te.to_numpy(dtype=int)
+
+        eval_res = evaluate_predictions(y_te_arr, p_te, run_bootstrap=True)
+        recal = evaluate_prior_odds_recalibration(
+            y_te_arr, p_te, train_prevalence=float(y_tr.mean())
+        )
+        centers_out[held_key] = {
+            "held_out_center": held_key,
+            "train_centers": train_keys,
+            "n_train": int(len(X_tr)),
+            "train_prevalence": float(y_tr.mean()),
+            "selected_c": best_c,
+            "evaluation": eval_res,
+            "recalibration": recal,
+        }
+        if eval_res["roc_auc"] is not None:
+            aucs.append(float(eval_res["roc_auc"]))
+        if eval_res["brier"] is not None:
+            briers.append(float(eval_res["brier"]))
+        if eval_res["ece_10bin"] is not None:
+            eces.append(float(eval_res["ece_10bin"]))
+
+    return {
+        "model_spec": "non_invasive_11 (cleaned: chol/trestbps == 0 -> NaN)",
+        "c_grid": list(C_GRID),
+        "centers": centers_out,
+        "summary_across_4_centers": {
+            "mean_roc_auc": float(np.mean(aucs)),
+            "std_roc_auc": float(np.std(aucs)),
+            "mean_brier": float(np.mean(briers)),
+            "mean_ece_10bin": float(np.mean(eces)),
+            "heterogeneity_note": (
+                "Held-out centers span prevalence 36.1% (Hungarian) to 93.5% (Switzerland); "
+                "cross-center averages summarize dispersion rather than a homogeneous population."
+            ),
+        },
+    }
+
+
+def _make_imputation_pipeline(cat_cols: list[str], strategy: str, c: float = 1.0) -> Pipeline:
+    if strategy == "simple_median_mode":
+        return make_logreg_pipeline(cat_cols, c)
+    if strategy == "simple_with_missing_indicator":
+        num_pipe = Pipeline(
+            [
+                ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+                ("scaler", StandardScaler()),
+            ]
+        )
+        cat_pipe = Pipeline(
+            [
+                ("imputer", SimpleImputer(strategy="most_frequent", add_indicator=True)),
+                ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+            ]
+        )
+        prep = ColumnTransformer(
+            [("num", num_pipe, list(NUM_COLS)), ("cat", cat_pipe, list(cat_cols))]
+        )
+        return Pipeline([("prep", prep), ("model", LogisticRegression(max_iter=1000, C=float(c)))])
+    if strategy == "iterative_numeric":
+        num_pipe = Pipeline(
+            [
+                (
+                    "imputer",
+                    IterativeImputer(
+                        random_state=RANDOM_STATE,
+                        max_iter=15,
+                        initial_strategy="median",
+                    ),
+                ),
+                ("scaler", StandardScaler()),
+            ]
+        )
+        cat_pipe = Pipeline(
+            [
+                ("imputer", SimpleImputer(strategy="most_frequent")),
+                ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+            ]
+        )
+        prep = ColumnTransformer(
+            [("num", num_pipe, list(NUM_COLS)), ("cat", cat_pipe, list(cat_cols))]
+        )
+        return Pipeline([("prep", prep), ("model", LogisticRegression(max_iter=1000, C=float(c)))])
+    raise ValueError(f"Unknown imputation strategy: {strategy!r}")
+
+
+def evaluate_imputation_sensitivity(
+    X_all: pd.DataFrame,
+    y_all: pd.Series,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    all_4_centers: dict[str, pd.DataFrame],
+    cohort_frames: dict[str, pd.DataFrame],
+    outer_cv: RepeatedStratifiedKFold,
+    nested_l2_baseline: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare simple, indicator-augmented, and IterativeImputer across internal, external & LOCO."""
+    strategies = (
+        ("simple_median_mode", "Simple Median/Mode (production baseline)"),
+        ("simple_with_missing_indicator", "Simple Median/Mode + Missingness Indicator"),
+        ("iterative_numeric", "IterativeImputer (numeric vitals) + Mode Categorical"),
+    )
+    # 1. Cleveland Nested 10x5 CV (only full_13 has ca/thal missingness: 6/303 rows)
+    full13_simple = {**nested_l2_baseline["logreg_full_13"], "method": strategies[0][1]}
+    full13_ind = summarize_custom_nested_cv(
+        _make_imputation_pipeline,
+        {"cat_cols": CAT_COLS_FULL, "strategy": "simple_with_missing_indicator"},
+        {"model__C": C_GRID},
+        X_all,
+        y_all,
+        outer_cv,
+        method_label=strategies[1][1],
+    )
+    ni11_simple = {**nested_l2_baseline["logreg_non_invasive_11"], "method": strategies[0][1]}
+
+    internal_nested = {
+        "full_13": {
+            "simple_median_mode": full13_simple,
+            "simple_with_missing_indicator": full13_ind,
+            "note": (
+                "Cleveland numeric columns have 0/303 missing values (only ca has 4 and thal has 2 missing); "
+                "thus iterative_numeric on Cleveland full_13 produces zero imputation difference vs. simple_median_mode."
+            ),
+        },
+        "non_invasive_11": {
+            "simple_median_mode": ni11_simple,
+            "note": "Cleveland has 0/303 missing entries across all 11 non-invasive features; all 3 strategies coincide on Cleveland.",
+        },
+    }
+
+    # 2. Cleveland X_train (242) fitted -> external cleaned cohorts (genuine numeric/cat missingness)
+    inner_cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    pooled_ext = pd.concat(
+        [cohort_frames[k] for k in ("hungarian", "switzerland", "va")],
+        ignore_index=True,
+    )
+    ext_eval_frames = {**cohort_frames, "pooled_external": pooled_ext}
+    external_cleaned: dict[str, dict[str, Any]] = {}
+    for strat_key, strat_label in strategies:
+        gs = GridSearchCV(
+            _make_imputation_pipeline(CAT_COLS_NON_INVASIVE, strat_key, 1.0),
+            {"model__C": C_GRID},
+            cv=inner_cv,
+            scoring="roc_auc",
+            n_jobs=1,
+        ).fit(X_train[CORE_11_COLS], y_train)
+        fitted = gs.best_estimator_
+        cohorts_out: dict[str, Any] = {"selected_c": float(gs.best_params_["model__C"]), "method": strat_label}
+        for ckey, cframe in ext_eval_frames.items():
+            X_cln, y_cln = _clean_core11_frame(cframe)
+            p_ext = fitted.predict_proba(X_cln)[:, 1]
+            ev = evaluate_predictions(y_cln.to_numpy(dtype=int), p_ext, run_bootstrap=False)
+            cohorts_out[ckey] = {
+                "n": ev["n"],
+                "roc_auc": ev["roc_auc"],
+                "brier": ev["brier"],
+                "ece_10bin": ev["ece_10bin"],
+                "mean_pred_prob": ev["mean_pred_prob"],
+            }
+        external_cleaned[strat_key] = cohorts_out
+
+    # 3. 4-center LOCO-CV imputation comparison (multi-center train sets have genuine missingness)
+    cleaned_4 = {k: _clean_core11_frame(df) for k, df in all_4_centers.items()}
+    loco_imputation: dict[str, Any] = {}
+    for strat_key, strat_label in strategies:
+        per_center: dict[str, Any] = {}
+        aucs: list[float] = []
+        briers: list[float] = []
+        eces: list[float] = []
+        for held_key in ("cleveland", "hungarian", "switzerland", "va"):
+            train_keys = [k for k in ("cleveland", "hungarian", "switzerland", "va") if k != held_key]
+            X_tr = pd.concat([cleaned_4[k][0] for k in train_keys], ignore_index=True)
+            y_tr = pd.concat([cleaned_4[k][1] for k in train_keys], ignore_index=True)
+            X_te, y_te = cleaned_4[held_key]
+            gs = GridSearchCV(
+                _make_imputation_pipeline(CAT_COLS_NON_INVASIVE, strat_key, 1.0),
+                {"model__C": C_GRID},
+                cv=inner_cv,
+                scoring="roc_auc",
+                n_jobs=1,
+            ).fit(X_tr, y_tr)
+            p_te = gs.best_estimator_.predict_proba(X_te)[:, 1]
+            ev = evaluate_predictions(y_te.to_numpy(dtype=int), p_te, run_bootstrap=False)
+            per_center[held_key] = {
+                "selected_c": float(gs.best_params_["model__C"]),
+                "roc_auc": ev["roc_auc"],
+                "brier": ev["brier"],
+                "ece_10bin": ev["ece_10bin"],
+            }
+            aucs.append(float(ev["roc_auc"]))
+            briers.append(float(ev["brier"]))
+            eces.append(float(ev["ece_10bin"]))
+        loco_imputation[strat_key] = {
+            "method": strat_label,
+            "centers": per_center,
+            "mean_roc_auc": float(np.mean(aucs)),
+            "mean_brier": float(np.mean(briers)),
+            "mean_ece_10bin": float(np.mean(eces)),
+        }
+
+    return {
+        "note": (
+            "Cleveland has missingness only in ca/thal (4 and 2 rows); numeric vitals/labs are complete in Cleveland "
+            "but heavily missing after zero-cleaning in external hospitals (chol=0: 100% Switzerland, 24.5% VA) and in multi-center LOCO-CV."
+        ),
+        "internal_nested_10x5_cleveland": internal_nested,
+        "external_cleaned_fit_cleveland_train_242": external_cleaned,
+        "loco_4_centers": loco_imputation,
+    }
+
+
+def _make_spline_logreg_pipeline(cat_cols: list[str], c: float = 1.0) -> Pipeline:
+    num_pipe = Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+            ("spline", SplineTransformer(n_knots=4, degree=2, include_bias=False)),
+        ]
+    )
+    cat_pipe = Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+        ]
+    )
+    prep = ColumnTransformer(
+        [("num", num_pipe, list(NUM_COLS)), ("cat", cat_pipe, list(cat_cols))]
+    )
+    return Pipeline([("prep", prep), ("model", LogisticRegression(max_iter=2000, C=float(c)))])
+
+
+def _make_elasticnet_logreg_pipeline(
+    cat_cols: list[str], c: float = 1.0, l1_ratio: float = 0.5
+) -> Pipeline:
+    return Pipeline(
+        [
+            ("prep", build_preprocess(cat_cols)),
+            (
+                "model",
+                LogisticRegression(
+                    penalty="elasticnet",
+                    solver="saga",
+                    max_iter=2500,
+                    tol=2e-3,
+                    C=float(c),
+                    l1_ratio=float(l1_ratio),
+                    random_state=RANDOM_STATE,
+                ),
+            ),
+        ]
+    )
+
+
+def run_model_complexity_benchmark(
+    X_all: pd.DataFrame,
+    y_all: pd.Series,
+    outer_cv: RepeatedStratifiedKFold,
+    nested_l2_baseline: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare L2 linear LogReg vs quadratic spline LogReg vs ElasticNet LogReg inside Nested 10x5 CV."""
+    results: dict[str, Any] = {}
+    for mode_key, eval_key, cat_cols in (
+        ("full_13", "logreg_full_13", CAT_COLS_FULL),
+        ("non_invasive_11", "logreg_non_invasive_11", CAT_COLS_NON_INVASIVE),
+    ):
+        spline_res = summarize_custom_nested_cv(
+            _make_spline_logreg_pipeline,
+            {"cat_cols": cat_cols},
+            {"model__C": C_GRID},
+            X_all,
+            y_all,
+            outer_cv,
+            method_label="SplineTransformer(n_knots=4, degree=2) + LogisticRegression(L2)",
+        )
+        enet_res = summarize_custom_nested_cv(
+            _make_elasticnet_logreg_pipeline,
+            {"cat_cols": cat_cols},
+            {"model__C": [0.1, 1.0], "model__l1_ratio": [0.2, 0.5, 0.8]},
+            X_all,
+            y_all,
+            outer_cv,
+            method_label="LogisticRegression(penalty='elasticnet', solver='saga')",
+        )
+        results[mode_key] = {
+            "logreg_l2_linear": nested_l2_baseline[eval_key],
+            "spline_logreg": spline_res,
+            "elasticnet_logreg": enet_res,
+        }
+    return results
 
 
 def evaluate_external_cohort_frame(
@@ -1072,6 +1697,167 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         f"Likewise, restricting to `{pool_elig_n}/{pool_n}` form-eligible rows shifts pooled ROC-AUC from `{pool_cln_auc:.4f}` to `{_f4(pool_elig_auc)}` due to **differential hospital dropout and case-mix selection** (Switzerland drops out `0/123`; Hungarian loses mostly lower-risk missing-`slope` rows), **not** as a causal measure of imputation efficacy."
     )
     add("")
+
+    cal = metrics.get("calibration_diagnostics")
+    if cal:
+        add("## 8. Calibration Slope, CITL & Prior-Odds Recalibration Diagnostics")
+        add("")
+        add(
+            "Decomposes probability miscalibration into **calibration slope**, **Calibration-in-the-Large (`CITL`, slope=1 intercept shift)**, "
+            "and **analytic prior-odds intercept adjustment** (`delta_logit = log((p_target/(1-p_target)) / (p_train/(1-p_train)))`). "
+            "Intercept shifts preserve rank-ordering (`ROC-AUC` unchanged) while separating pure baseline prevalence shift from feature/site shift."
+        )
+        add("")
+        add("| Slice | N (Prev) | Mean Pred | Slope | CITL alpha | Uncal ECE -> Prior-Odds ECE -> CITL ECE | Uncal Brier -> Prior-Odds Brier | Residual CITL after Prior Shift |")
+        add("|---|---|---|---|---|---|---|---|")
+        ordered_cal = [
+            ("test_61_full_13", "Cleveland `test_61` (`full_13`)"),
+            ("test_61_non_invasive_11", "Cleveland `test_61` (`non_invasive_11`)"),
+            ("hungarian_cleaned", "Hungarian (Cleaned)"),
+            ("hungarian_form_eligible_11", "Hungarian (Eligible 11/11)"),
+            ("switzerland_cleaned", "Switzerland (Cleaned)"),
+            ("switzerland_form_eligible_11", "Switzerland (Eligible 11/11)"),
+            ("va_cleaned", "VA Long Beach (Cleaned)"),
+            ("va_form_eligible_11", "VA Long Beach (Eligible 11/11)"),
+            ("pooled_external_cleaned", "Pooled External (Cleaned)"),
+            ("pooled_external_form_eligible_11", "Pooled External (Eligible 11/11)"),
+        ]
+        for key, label in ordered_cal:
+            row = cal.get(key)
+            if not row:
+                continue
+            if row.get("uncalibrated") is None:
+                add(f"| {label} | {row['n']} (`N/A`) | N/A | N/A | N/A | N/A ({row.get('undefined_reason', 'N/A')}) | N/A | N/A |")
+                continue
+            u = row["uncalibrated"]
+            pr = row["prior_odds_recalibrated"]
+            ci = row["citl_recalibrated"]
+            add(
+                f"| {label} | {row['n']} (`{row['observed_prevalence']:.1%}`) | `{row['mean_pred_prob']:.3f}` | "
+                f"`{row['calibration_slope']:.3f}` | `{row['citl_alpha_given_slope_1']:+.3f}` | "
+                f"`{u['ece_10bin']:.4f}` -> `{pr['ece_10bin']:.4f}` -> `{ci['ece_10bin']:.4f}` | "
+                f"`{u['brier']:.4f}` -> `{pr['brier']:.4f}` | `{row['residual_citl_after_prior_shift']:+.3f}` |"
+            )
+        add("")
+
+    dca = metrics.get("threshold_dca_analysis")
+    if dca:
+        add("## 9. Multi-Threshold Operating Ratios & Decision Curve Net Benefit")
+        add("")
+        add(
+            "Reports operating characteristics with Wilson 95% score CIs and Decision Curve Analysis **Net Benefit** "
+            "(`TP/N - (FP/N) * (p_t / (1 - p_t))`) across exploratory cutoffs `{0.20, 0.35, 0.50, 0.65}` (educational benchmarking only; not clinical decision thresholds)."
+        )
+        add("")
+        add("| Cohort / Model | Cutoff | Sens (k/n) | Spec (k/n) | PPV | NPV | NB Model | NB Treat-All | NB vs Best Default |")
+        add("|---|---|---|---|---|---|---|---|---|")
+        dca_items = [
+            ("test_61_full_13", "Cleveland `test_61` (`full_13`)"),
+            ("test_61_non_invasive_11", "Cleveland `test_61` (`non_invasive_11`)"),
+            ("hungarian_cleaned", "Hungarian (Cleaned)"),
+            ("switzerland_cleaned", "Switzerland (Cleaned)"),
+            ("va_cleaned", "VA Long Beach (Cleaned)"),
+        ]
+        for key, label in dca_items:
+            block = dca.get(key)
+            if not block:
+                continue
+            for r in block["cutoffs"]:
+                add(
+                    f"| {label} | `{r['threshold']:.2f}` | "
+                    f"{_f3(r['sensitivity']['estimate'])} (`{r['sensitivity']['numerator']}/{r['sensitivity']['denominator']}`) | "
+                    f"{_f3(r['specificity']['estimate'])} (`{r['specificity']['numerator']}/{r['specificity']['denominator']}`) | "
+                    f"{_f3(r['ppv']['estimate'])} | {_f3(r['npv']['estimate'])} | "
+                    f"`{r['net_benefit_model']:+.3f}` | `{r['net_benefit_treat_all']:+.3f}` | "
+                    f"`{r['net_benefit_over_best_default']:+.3f}` |"
+                )
+        add("")
+
+    loco = metrics.get("loco_cv_4_centers")
+    if loco:
+        add("## 10. Leave-One-Center-Out Cross-Validation (`LOCO-CV`, 4 UCI Hospitals)")
+        add("")
+        add(
+            "Each iteration trains `non_invasive_11` (cleaned `chol/trestbps=0 -> NaN`, inner 5-fold CV `C` selection) on 3 hospitals and tests on the held-out 4th center:"
+        )
+        add("")
+        add("| Held-Out Center | Train N (Prev) | Selected `C` | Held-Out N (Prev) | ROC-AUC `[95% Boot CI]` | Brier | 10-Bin ECE | Slope / CITL |")
+        add("|---|---|---|---|---|---|---|---|")
+        for ckey in ("cleveland", "hungarian", "switzerland", "va"):
+            c = loco["centers"][ckey]
+            ev = c["evaluation"]
+            rc = c["recalibration"]
+            auc_s = _fmt_boot(ev["roc_auc"], ev["bootstrap_ci"]["roc_auc"])
+            slope_s = "N/A" if rc["calibration_slope"] is None else f"{rc['calibration_slope']:.3f} / {rc['citl_alpha_given_slope_1']:+.3f}"
+            add(
+                f"| `{ckey}` | {c['n_train']} (`{c['train_prevalence']:.1%}`) | `{c['selected_c']}` | "
+                f"{ev['n']} (`{ev['prevalence']:.1%}`) | {auc_s} | {_f4(ev['brier'])} | {_f4(ev['ece_10bin'])} | `{slope_s}` |"
+            )
+        add("")
+        s4 = loco["summary_across_4_centers"]
+        add(
+            f"Summary across 4 held-out centers: mean `ROC-AUC = {s4['mean_roc_auc']:.4f} ± {s4['std_roc_auc']:.4f}`, "
+            f"mean `Brier = {s4['mean_brier']:.4f}`, mean `ECE = {s4['mean_ece_10bin']:.4f}` ({s4['heterogeneity_note']})."
+        )
+        add("")
+
+    imp_sens = metrics.get("imputation_sensitivity")
+    if imp_sens:
+        add("## 11. Imputation Strategy Sensitivity (Cleveland Nested `10×5` CV, External & LOCO)")
+        add("")
+        add(imp_sens["note"])
+        add("")
+        add("| Context | Strategy | ROC-AUC | Brier | ECE |")
+        add("|---|---|---|---|---|")
+        for skey in ("simple_median_mode", "simple_with_missing_indicator"):
+            sres = imp_sens["internal_nested_10x5_cleveland"]["full_13"][skey]
+            add(
+                f"| Cleveland Nested `10×5` (`full_13`) | {sres['method']} | "
+                f"`{sres['roc_auc']['mean']:.4f} ± {sres['roc_auc']['std']:.4f}` | "
+                f"`{sres['brier']['mean']:.4f}` | `{sres['ece_10bin']['mean']:.4f}` |"
+            )
+        ni_base = imp_sens["internal_nested_10x5_cleveland"]["non_invasive_11"]["simple_median_mode"]
+        add(
+            f"| Cleveland Nested `10×5` (`non_invasive_11`) | {ni_base['method']} (0/303 missing) | "
+            f"`{ni_base['roc_auc']['mean']:.4f} ± {ni_base['roc_auc']['std']:.4f}` | "
+            f"`{ni_base['brier']['mean']:.4f}` | `{ni_base['ece_10bin']['mean']:.4f}` |"
+        )
+        for skey, eres in imp_sens["external_cleaned_fit_cleveland_train_242"].items():
+            for ckey in ("hungarian", "switzerland", "va", "pooled_external"):
+                cr = eres[ckey]
+                add(
+                    f"| External `{ckey}` (fit Cleveland 242) | {eres['method']} (`C={eres['selected_c']}`) | "
+                    f"`{_f4(cr['roc_auc'])}` | `{_f4(cr['brier'])}` | `{_f4(cr['ece_10bin'])}` |"
+                )
+        for skey, lres in imp_sens["loco_4_centers"].items():
+            add(
+                f"| 4-Center `LOCO-CV` Mean | {lres['method']} | "
+                f"`{lres['mean_roc_auc']:.4f}` | `{lres['mean_brier']:.4f}` | `{lres['mean_ece_10bin']:.4f}` |"
+            )
+        add("")
+
+    comp = metrics.get("model_complexity_benchmark")
+    if comp:
+        add("## 12. Interpretable Model Complexity Benchmark (Nested `10×5` CV, N=303)")
+        add("")
+        add(
+            "Compares production linear `LogisticRegression` (L2) against smooth quadratic splines (`SplineTransformer`) and sparse/elastic-net (`ElasticNet` via `saga`) inside the identical 50 outer splits:"
+        )
+        add("")
+        add("| Mode | Model | ROC-AUC (Mean ± SD [50-fold range]) | AP | Brier | 10-Bin ECE |")
+        add("|---|---|---|---|---|---|")
+        for mode_key in ("full_13", "non_invasive_11"):
+            mb = comp[mode_key]
+            for mlabel, mdata in (
+                ("Production L2 Linear LogReg", mb["logreg_l2_linear"]),
+                ("Quadratic Spline LogReg", mb["spline_logreg"]),
+                ("ElasticNet LogReg (`saga`)", mb["elasticnet_logreg"]),
+            ):
+                add(
+                    f"| `{mode_key}` | {mlabel} | {_fmt_cv(mdata, 'roc_auc')} | "
+                    f"{_fmt_cv(mdata, 'average_precision')} | {_fmt_cv(mdata, 'brier')} | {_fmt_cv(mdata, 'ece_10bin')} |"
+                )
+        add("")
     return "\n".join(lines)
 
 
@@ -1119,7 +1905,7 @@ def main(argv: list[str] | None = None) -> None:
         {"model__C": C_GRID},
         cv=cv_5,
         scoring="roc_auc",
-        n_jobs=-1,
+        n_jobs=1,
     ).fit(X_train, y_train)
     best_c_full = float(gs_full.best_params_["model__C"])
     best_idx_full = int(gs_full.best_index_)
@@ -1129,7 +1915,7 @@ def main(argv: list[str] | None = None) -> None:
         {"model__C": C_GRID},
         cv=cv_5,
         scoring="roc_auc",
-        n_jobs=-1,
+        n_jobs=1,
     ).fit(X_train, y_train)
     best_c_ni = float(gs_ni.best_params_["model__C"])
     best_idx_ni = int(gs_ni.best_index_)
@@ -1259,6 +2045,62 @@ def main(argv: list[str] | None = None) -> None:
         "coverage": pooled_coverage,
     }
 
+    # 7. Section 8: Calibration slope, CITL, and prior-odds recalibration diagnostics
+    train_prev_242 = float(y_train.mean())
+    p_test_full_lr = pipe_lr_full.predict_proba(X_test)[:, 1]
+    p_test_ni_lr = pipe_lr_ni.predict_proba(X_test)[:, 1]
+    calibration_diagnostics: dict[str, Any] = {
+        "test_61_full_13": evaluate_prior_odds_recalibration(
+            y_test_arr, p_test_full_lr, train_prevalence=train_prev_242
+        ),
+        "test_61_non_invasive_11": evaluate_prior_odds_recalibration(
+            y_test_arr, p_test_ni_lr, train_prevalence=train_prev_242
+        ),
+    }
+    ext_frames_with_pooled = {**cohort_frames, "pooled_external": pooled_df}
+    for ckey, cframe in ext_frames_with_pooled.items():
+        elig_mask_c, X_cln_c, _ = compute_form_coverage_audit(cframe)
+        y_c_arr = cframe["target"].to_numpy(dtype=int)
+        p_c_cln = pipe_lr_ni.predict_proba(X_cln_c)[:, 1]
+        calibration_diagnostics[f"{ckey}_cleaned"] = evaluate_prior_odds_recalibration(
+            y_c_arr, p_c_cln, train_prevalence=train_prev_242
+        )
+        if bool(elig_mask_c.any()):
+            p_c_elg = pipe_lr_ni.predict_proba(X_cln_c.loc[elig_mask_c])[:, 1]
+            y_c_elg = y_c_arr[elig_mask_c.to_numpy()]
+        else:
+            p_c_elg = np.array([], dtype=float)
+            y_c_elg = np.array([], dtype=int)
+        calibration_diagnostics[f"{ckey}_form_eligible_11"] = evaluate_prior_odds_recalibration(
+            y_c_elg, p_c_elg, train_prevalence=train_prev_242
+        )
+
+    # 8. Section 9: Multi-threshold Wilson ratios & DCA Net Benefit
+    threshold_dca_analysis: dict[str, Any] = {
+        "test_61_full_13": compute_threshold_dca_curve(y_test_arr, p_test_full_lr),
+        "test_61_non_invasive_11": compute_threshold_dca_curve(y_test_arr, p_test_ni_lr),
+    }
+    for ckey in ("hungarian", "switzerland", "va"):
+        _, X_cln_c, _ = compute_form_coverage_audit(cohort_frames[ckey])
+        p_c_cln = pipe_lr_ni.predict_proba(X_cln_c)[:, 1]
+        threshold_dca_analysis[f"{ckey}_cleaned"] = compute_threshold_dca_curve(
+            cohort_frames[ckey]["target"].to_numpy(dtype=int), p_c_cln
+        )
+
+    # 9. Section 10: Leave-One-Center-Out (4 UCI Hospitals)
+    all_4_centers = {"cleveland": df_full, **cohort_frames}
+    loco_cv = run_loco_cv_4_centers(all_4_centers)
+
+    # 10. Section 11: Imputation Strategy Sensitivity
+    imputation_sensitivity = evaluate_imputation_sensitivity(
+        X_all, y_all, X_train, y_train, all_4_centers, cohort_frames, cv_10x5, nested_cv
+    )
+
+    # 11. Section 12: Interpretable Model Complexity Benchmark (Nested 10x5 CV)
+    complexity_benchmark = run_model_complexity_benchmark(
+        X_all, y_all, cv_10x5, nested_cv
+    )
+
     metrics = {
         "provenance": build_provenance_record(
             DATA_CSV,
@@ -1313,6 +2155,11 @@ def main(argv: list[str] | None = None) -> None:
             "cohorts": cohort_meta,
             "results": ext_results,
         },
+        "calibration_diagnostics": calibration_diagnostics,
+        "threshold_dca_analysis": threshold_dca_analysis,
+        "loco_cv_4_centers": loco_cv,
+        "imputation_sensitivity": imputation_sensitivity,
+        "model_complexity_benchmark": complexity_benchmark,
     }
 
     metrics_json_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")

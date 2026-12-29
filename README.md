@@ -63,13 +63,13 @@ In **v2** (retiring legacy runtime `model.pkl` completely):
   - `full_13`: all `13` inputs (`5` numeric + `8` categorical, `28` encoded features, `C = 1.0`).
   - `non_invasive_11`: `11` non-fluoroscopy/non-thallium features (`5` numeric + `6` categorical, `21` encoded features, `C = 0.1`), excluding `ca` and `thal`.
   - Marking either `ca` or `thal` as Unknown routes `mode="auto"` safely to `non_invasive_11` instead of silently assuming `ca=0` & `thal=3` inside `full_13` (`-2.0389` log-odds shift on missing `ca`/`thal`), preserving recall on symptomatic held-out positives (`0.8571` vs naive mode-imputed `0.5714`).
-- **Shared Dynamic UI Contract:** Illustrative display bands (`<35%` lower, `35–65%` moderate, `≥65%` higher) are read strictly from `risk_bands` in `model.json` (kept separate from the `0.50` binary classification threshold), paired with non-color icons and semantic labels in both English and Persian (`en` / `fa`).
+- **Shared Dynamic UI Contract:** Illustrative display bands (`<35%` lower, `35–65%` moderate, `≥65%` higher) are read strictly from `risk_bands` in `model.json` (kept separate from the `0.50` binary classification threshold), paired with non-color icons, semantic labels, interactive descriptive What-If explorers, and `@0.50` operating summaries in both English and Persian (`en` / `fa`). Android declares `android:allowBackup="false"` and zero `INTERNET` / storage permissions.
 
 ---
 
 ## Validation Summary
 
-Full statistical details — including `B=2000` (`seed=42`) record-level bootstrap 95% CIs, `@0.50` confusion matrices and Wilson 95% intervals with exact numerators/denominators, exact 10-bin ECE bin edges, mutually exclusive missing/out-of-bounds exclusion breakdowns, and collinearity analyses — are published in [docs/heart_v2_evaluation_report.md](docs/heart_v2_evaluation_report.md) and [docs/evaluation_metrics.json](docs/evaluation_metrics.json).
+Full statistical details — including `B=2000` (`seed=42`) record-level bootstrap 95% CIs, `@0.50` confusion matrices and Wilson 95% intervals with exact numerators/denominators, exact 10-bin ECE bin edges, mutually exclusive missing/out-of-bounds exclusion breakdowns, collinearity analyses, calibration slope/CITL & prior-odds recalibration, multi-threshold Decision Curve Net Benefit, 4-center Leave-One-Center-Out (`LOCO-CV`), imputation sensitivity, and spline/ElasticNet nested CV benchmarks — are published in [docs/heart_v2_evaluation_report.md](docs/heart_v2_evaluation_report.md) and [docs/evaluation_metrics.json](docs/evaluation_metrics.json).
 
 ### 1. Primary Internal Benchmark — Nested `10×5` Repeated Stratified CV (`N = 303`)
 

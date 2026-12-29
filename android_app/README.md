@@ -20,11 +20,11 @@ A native Flutter clinical probability instrument (`version: 2.0.0+3` in `pubspec
 | `lib/ui/instrument_shell.dart` | 3-destination Floating Glass Dock shell (`Assess`, `Explain`, `Lab & Info`) |
 | `lib/ui/assess_tab.dart` | Live gauge hero card with non-color icons, `Semantics`, educational interpretation copy, fresh-start/invalid guidance, sample provenance & auto-route banners, preset deck, Clear All button, dual-mode toggle & grouped inputs |
 | `lib/ui/explain_tab.dart` | Exact logistic equation card, diverging `Δz` chart with directional icons & `Semantics` (`widgets/delta_z_chart.dart`), interactive What-If sensitivity explorer, descriptive collinearity caveats |
-| `lib/ui/lab_info_tab.dart` | Theme/language controls, Nested `10×5` CV & Fixed-C `10×5` CV + `test_61` tables (`AP (PR-AUC)` + bootstrap CI), zero-retraining external UCI validation with `Eligible 11/11` coverage (`N/A` for Switzerland `0/123`), offline privacy & attribution |
+| `lib/ui/lab_info_tab.dart` | Theme/language controls, Nested `10×5` CV & Fixed-C `10×5` CV + `test_61` tables (`AP`, bootstrap CI, `@0.50` Sensitivity/Specificity/PPV/NPV with Wilson CIs), zero-retraining external UCI validation with `Eligible 11/11` coverage (`N/A` for Switzerland `0/123`), offline privacy & attribution |
 | `assets/model.json` | Byte-for-byte copy of `../mobile_export/model.json` (verified via `../mobile_export/sync_mobile_assets.py --check`) |
 | `assets/fonts/` | `Vazirmatn-Regular.ttf` and `Vazirmatn-Bold.ttf` under **SIL OFL 1.1** (`assets/fonts/OFL.txt`, separate from MIT app code) |
 | `test/golden_cases.json` | Byte-for-byte copy of `../mobile_export/golden_cases.json` (`27` golden vectors) |
-| `test/` | Model parity & negative contract tests, controller & strict parsing suites, localization/privacy guards, responsive EN/FA dark/light widget tests (`360×640` at `1.3×` scale) |
+| `test/` | Model parity & negative contract tests, controller & strict parsing suites, localization/privacy guards (`allowBackup="false"` & zero `INTERNET`), responsive EN/FA dark/light widget tests (`360×640` at `1.3×` scale) |
 | `android/` | Kotlin wrapper (`ir.biovanta.heartrisk`), adaptive launcher icon, R8 rules (`proguard-rules.pro`), fail-closed release signing (`SIGNING.md`, `signing_setup.ps1`) |
 
 ---

@@ -17,6 +17,7 @@ class ProbabilityGauge extends StatelessWidget {
     required this.moderateMax,
     required this.riskBand,
     this.size = 132,
+    this.semanticLabel,
   });
 
   final double probability;
@@ -24,6 +25,7 @@ class ProbabilityGauge extends StatelessWidget {
   final double moderateMax;
   final RiskBand riskBand;
   final double size;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -31,10 +33,14 @@ class ProbabilityGauge extends StatelessWidget {
     final bandColor = pal.colorForBand(riskBand);
     final pctText = '${(probability * 100).toStringAsFixed(1)}%';
 
-    return SizedBox(
-      width: size,
-      height: size * 0.88,
-      child: Directionality(
+    return Semantics(
+      label: semanticLabel ?? 'Probability $pctText',
+      value: pctText,
+      excludeSemantics: true,
+      child: SizedBox(
+        width: size,
+        height: size * 0.88,
+        child: Directionality(
         textDirection: TextDirection.ltr,
         child: Stack(
           alignment: Alignment.center,
@@ -64,6 +70,7 @@ class ProbabilityGauge extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

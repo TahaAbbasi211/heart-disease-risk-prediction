@@ -138,6 +138,8 @@ Updated in **BIOVANTA · HEART `2.0.0+3`** inside `android_app/lib/l10n/strings.
 | `resultInterpFmt` | Educational estimate for the UCI concurrent label — not medical diagnosis or future-years risk prediction. Active: {mode} ({omitted}). | این عدد برآورد مدل از وجود بیماری در داده‌های مشابه UCI است. برای تشخیص پزشکی یا پیش‌بینی ابتلا در سال‌های آینده طراحی نشده است... | Concise educational note inside result hero card |
 | `bandLowerRangeFmt` / `bandNote` | Lower risk band (< {low}%) / Risk bands (<{low}% lower, {low}–{mod}% moderate, ≥{mod}% higher) are illustrative cut-offs from `model.json`, separate from 50% (0.50)... | ریسک کمتر (< {low}%) / بازه‌های نمایشی ... از `model.json` خوانده می‌شوند، از آستانهٔ ۵۰٪ (0.50) جدا هستند... | Hero pill badge & footnote |
 | `labNestedCvCol` / `labEligibleAucEceCol` | Nested 10×5 / Eligible 11/11 | Nested 10×5 / واجدشرایط 11/11 | Lab & Info primary Nested CV & pre-imputation coverage rows |
+| `whatIfInvasiveDisabledNote` | Already running non_invasive_11 (ca/thal unavailable or excluded) — unmasking requires Full 13 with observed ca & thal. | هم‌اکنون مدل غیرتهاجمی 11 فعال است (ca/thal نامشخص یا حذف شده‌اند)؛ برای بازگشت به مدل کامل باید هر دو تست در حالت ۱۳ ویژگی مقدار داشته باشند. | Explain tab disabled-switch helper note |
+| `labSens05Label` / `labSpec05Label` / `labPpv05Label` / `labNpv05Label` | @0.50 Sensitivity / Specificity / PPV / NPV | حساسیت / ویژگی / PPV / NPV @0.50 | Lab & Info `@0.50` operating ratios & Wilson 95% CIs |
 
 ---
 

@@ -89,6 +89,8 @@ jobs:
         run: |
           python scripts/evaluate_heart.py
           python mobile_export/export_model.py
+          python -c "import json, subprocess; ref = json.loads(subprocess.check_output(['git', 'show', 'HEAD:mobile_export/model.json'], text=True)); cur = json.loads(open('mobile_export/model.json', encoding='utf-8').read()); max_diff = max(max(abs(a - b) for a, b in zip(ref['models'][m]['coef'], cur['models'][m]['coef'])) for m in ('full_13', 'non_invasive_11')); max_i = max(abs(ref['models'][m]['intercept'] - cur['models'][m]['intercept']) for m in ('full_13', 'non_invasive_11')); print(f'Cross-OS weight max diff: coef={max_diff:.3e}, intercept={max_i:.3e}'); assert max_diff < 1e-5 and max_i < 1e-5"
+          python mobile_export/sync_mobile_assets.py
           python mobile_export/sync_mobile_assets.py --check
           python mobile_export/verify_formula.py
           python -m pytest -v

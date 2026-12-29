@@ -295,6 +295,60 @@ class RepeatedCvMetadata {
   }
 }
 
+class WilsonRatioMetadata {
+  const WilsonRatioMetadata({
+    required this.numerator,
+    required this.denominator,
+    this.estimate,
+    this.ci95,
+  });
+
+  final int numerator;
+  final int denominator;
+  final double? estimate;
+  final List<double>? ci95;
+
+  factory WilsonRatioMetadata.fromJson(Map<String, dynamic> json) {
+    return WilsonRatioMetadata(
+      numerator: (json['numerator'] as num).toInt(),
+      denominator: (json['denominator'] as num).toInt(),
+      estimate: _optionalDouble(json['estimate']),
+      ci95: _optionalDoublePair(json['ci_95']),
+    );
+  }
+}
+
+class Threshold05Metadata {
+  const Threshold05Metadata({
+    required this.sensitivity,
+    required this.specificity,
+    required this.ppv,
+    required this.npv,
+  });
+
+  final WilsonRatioMetadata sensitivity;
+  final WilsonRatioMetadata specificity;
+  final WilsonRatioMetadata ppv;
+  final WilsonRatioMetadata npv;
+
+  factory Threshold05Metadata.fromJson(Map<String, dynamic> json) {
+    return Threshold05Metadata(
+      sensitivity: WilsonRatioMetadata.fromJson(
+        json['sensitivity'] as Map<String, dynamic>,
+      ),
+      specificity: WilsonRatioMetadata.fromJson(
+        json['specificity'] as Map<String, dynamic>,
+      ),
+      ppv: WilsonRatioMetadata.fromJson(
+        json['ppv'] as Map<String, dynamic>,
+      ),
+      npv: WilsonRatioMetadata.fromJson(
+        json['npv'] as Map<String, dynamic>,
+      ),
+    );
+  }
+}
+
 class Test61Metadata {
   const Test61Metadata({
     required this.n,
@@ -307,7 +361,9 @@ class Test61Metadata {
     required this.precision,
     this.averagePrecision,
     this.rocAucCi95,
+    this.averagePrecisionCi95,
     this.brierCi95,
+    this.threshold05,
   });
 
   final int n;
@@ -320,23 +376,31 @@ class Test61Metadata {
   final double precision;
   final double? averagePrecision;
   final List<double>? rocAucCi95;
+  final List<double>? averagePrecisionCi95;
   final List<double>? brierCi95;
+  final Threshold05Metadata? threshold05;
 
   factory Test61Metadata.fromJson(Map<String, dynamic> json) {
     final pr = (json['pr_auc'] as num).toDouble();
     final boot = json['bootstrap_ci'];
     List<double>? aucCi;
+    List<double>? apCi;
     List<double>? brierCi;
     if (boot is Map<String, dynamic>) {
       final aucMap = boot['roc_auc'];
       if (aucMap is Map<String, dynamic>) {
         aucCi = _optionalDoublePair(aucMap['ci_95']);
       }
+      final apMap = boot['average_precision'];
+      if (apMap is Map<String, dynamic>) {
+        apCi = _optionalDoublePair(apMap['ci_95']);
+      }
       final brMap = boot['brier'];
       if (brMap is Map<String, dynamic>) {
         brierCi = _optionalDoublePair(brMap['ci_95']);
       }
     }
+    final thRaw = json['threshold_0_5'];
     return Test61Metadata(
       n: (json['n'] as num).toInt(),
       rocAuc: (json['roc_auc'] as num).toDouble(),
@@ -348,7 +412,11 @@ class Test61Metadata {
       precision: (json['precision'] as num).toDouble(),
       averagePrecision: _optionalDouble(json['average_precision']) ?? pr,
       rocAucCi95: aucCi,
+      averagePrecisionCi95: apCi,
       brierCi95: brierCi,
+      threshold05: thRaw is Map<String, dynamic>
+          ? Threshold05Metadata.fromJson(thRaw)
+          : null,
     );
   }
 }

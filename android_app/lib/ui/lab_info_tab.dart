@@ -401,6 +401,17 @@ class _InternalModeBlock extends StatelessWidget {
       return '${v.toStringAsFixed(4)} [${ci95[0].toStringAsFixed(3)}, ${ci95[1].toStringAsFixed(3)}]';
     }
 
+    String fmtWilson(WilsonRatioMetadata r) {
+      final est = r.estimate;
+      final ci = r.ci95;
+      if (est == null) return 'N/A (${r.numerator}/${r.denominator})';
+      final frac = '${est.toStringAsFixed(3)} (${r.numerator}/${r.denominator})';
+      if (ci == null || ci.length != 2) return frac;
+      return '$frac [${ci[0].toStringAsFixed(3)}, ${ci[1].toStringAsFixed(3)}]';
+    }
+
+    final th = t61.threshold05;
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -443,7 +454,10 @@ class _InternalModeBlock extends StatelessWidget {
             'AP (PR-AUC)',
             nested != null ? fmtCv(nested.averagePrecision ?? nested.prAuc) : null,
             fmtCv(rep.averagePrecision ?? rep.prAuc),
-            fmtTest(t61.averagePrecision ?? t61.prAuc),
+            fmtTest(
+              t61.averagePrecision ?? t61.prAuc,
+              t61.averagePrecisionCi95,
+            ),
             strings,
           ),
           _MetricRow(
@@ -466,6 +480,69 @@ class _InternalModeBlock extends StatelessWidget {
             fmtCv(rep.logLoss),
             t61.logLoss.toStringAsFixed(4),
             strings,
+          ),
+          if (th != null) ...[
+            const SizedBox(height: 6),
+            _SingleStatRow(
+              strings.s('labSens05Label'),
+              fmtWilson(th.sensitivity),
+            ),
+            _SingleStatRow(
+              strings.s('labSpec05Label'),
+              fmtWilson(th.specificity),
+            ),
+            _SingleStatRow(
+              strings.s('labPpv05Label'),
+              fmtWilson(th.ppv),
+            ),
+            _SingleStatRow(
+              strings.s('labNpv05Label'),
+              fmtWilson(th.npv),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SingleStatRow extends StatelessWidget {
+  const _SingleStatRow(this.name, this.valueText);
+
+  final String name;
+  final String valueText;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = BioVantaPalette.of(context);
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 112,
+            child: Text(
+              name,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: pal.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(
+                valueText,
+                style: tabularStyle(
+                  theme.textTheme.labelSmall,
+                  color: pal.textMuted,
+                  monospace: true,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -544,6 +621,12 @@ class _ExternalCohortTile extends StatelessWidget {
 
   String _f4(double? v) => v == null ? 'N/A' : v.toStringAsFixed(4);
   String _f3(double? v) => v == null ? 'N/A' : v.toStringAsFixed(3);
+  String _fmtAucWithCi(ExternalVariantMetrics v) {
+    final base = _f4(v.rocAuc);
+    final ci = v.rocAucCi95;
+    if (v.rocAuc == null || ci == null || ci.length != 2) return base;
+    return '$base [${ci[0].toStringAsFixed(3)}, ${ci[1].toStringAsFixed(3)}]';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -556,10 +639,10 @@ class _ExternalCohortTile extends StatelessWidget {
 
     final detailLines = <String>[
       '${strings.s('labRawAucEceCol')}: ${_f4(raw.rocAuc)} / ${_f4(raw.ece10Bin)}',
-      '${strings.s('labCleanAucEceCol')}: ${_f4(clean.rocAuc)} / ${_f4(clean.ece10Bin)}',
+      '${strings.s('labCleanAucEceCol')}: ${_fmtAucWithCi(clean)} / ${_f4(clean.ece10Bin)}',
       if (elig != null && cohort.nEligible11 != null)
         '${strings.s('labEligibleAucEceCol')} (${cohort.nEligible11}/${cohort.n}): '
-            '${elig.rocAuc == null ? "N/A" : "${_f4(elig.rocAuc)} / ${_f4(elig.ece10Bin)}"}',
+            '${elig.rocAuc == null ? "N/A" : "${_fmtAucWithCi(elig)} / ${_f4(elig.ece10Bin)}"}',
       '${strings.s('labPredObsCol')}: ${_f3(clean.meanPredProb)} / ${cohort.prevalence.toStringAsFixed(3)}',
     ];
 

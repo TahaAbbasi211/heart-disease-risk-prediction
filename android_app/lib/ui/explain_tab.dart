@@ -346,15 +346,19 @@ class ExplainTab extends StatelessWidget {
                   Expanded(
                     child: InkWell(
                       borderRadius: BorderRadius.circular(8),
-                      onTap: () => controller.updateWhatIf(
-                        maskInvasive: !controller.whatIfMaskInvasive,
-                      ),
+                      onTap: controller.canToggleWhatIfInvasive
+                          ? () => controller.updateWhatIf(
+                                maskInvasive: !controller.whatIfMaskInvasive,
+                              )
+                          : null,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
                           s.s('whatIfInvasiveToggle'),
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: pal.textPrimary,
+                            color: controller.canToggleWhatIfInvasive
+                                ? pal.textPrimary
+                                : pal.textMuted,
                           ),
                         ),
                       ),
@@ -363,12 +367,26 @@ class ExplainTab extends StatelessWidget {
                   const SizedBox(width: 8),
                   Switch(
                     key: const ValueKey('switch_what_if_invasive'),
-                    value: controller.whatIfMaskInvasive,
-                    onChanged: (val) =>
-                        controller.updateWhatIf(maskInvasive: val),
+                    value: controller.canToggleWhatIfInvasive
+                        ? controller.whatIfMaskInvasive
+                        : true,
+                    onChanged: controller.canToggleWhatIfInvasive
+                        ? (val) => controller.updateWhatIf(maskInvasive: val)
+                        : null,
                   ),
                 ],
               ),
+              if (!controller.canToggleWhatIfInvasive)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    s.s('whatIfInvasiveDisabledNote'),
+                    key: const ValueKey('what_if_invasive_disabled_note'),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: pal.textMuted,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

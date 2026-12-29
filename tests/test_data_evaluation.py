@@ -30,8 +30,11 @@ from scripts.data_validation import (  # noqa: E402
 )
 from scripts.evaluate_heart import (  # noqa: E402
     bootstrap_metric_cis,
+    compute_calibration_slope_and_citl,
+    compute_threshold_dca_curve,
     evaluate_external_cohort_frame,
     evaluate_predictions,
+    evaluate_prior_odds_recalibration,
     wilson_ci,
 )
 from scripts.ml_common import make_logreg_pipeline  # noqa: E402
@@ -253,3 +256,73 @@ def test_wilson_ci_bootstrap_uncertainty_and_stage6_report_framing() -> None:
     assert "still requires exercise-stress" in report
     assert "Descriptive Non-Causal Interpretation" in report
     assert "N/A" in report  # Switzerland form_eligible_11 (0/123) and empty/0-denominator cells
+
+    # Inspect Stage 8-12 research sections on disk
+    for key in (
+        "calibration_diagnostics",
+        "threshold_dca_analysis",
+        "loco_cv_4_centers",
+        "imputation_sensitivity",
+        "model_complexity_benchmark",
+    ):
+        assert key in metrics, f"Missing section {key} in evaluation_metrics.json"
+    assert metrics["calibration_diagnostics"]["switzerland_form_eligible_11"]["uncalibrated"] is None
+    assert set(metrics["loco_cv_4_centers"]["centers"].keys()) == {
+        "cleveland",
+        "hungarian",
+        "switzerland",
+        "va",
+    }
+    for sec_heading in ("## 8.", "## 9.", "## 10.", "## 11.", "## 12."):
+        assert sec_heading in report
+
+
+def test_calibration_slope_citl_and_prior_odds_recalibration() -> None:
+    """Verify CITL fixed-slope root solve, prior-odds adjustment, and empty/single-class guards."""
+    empty = compute_calibration_slope_and_citl(np.array([], dtype=int), np.array([], dtype=float))
+    assert empty["calibration_slope"] is None and "Empty" in empty["undefined_reason"]
+
+    single = compute_calibration_slope_and_citl(np.array([1, 1, 1]), np.array([0.8, 0.7, 0.9]))
+    assert single["calibration_slope"] is None and "Single-class" in single["undefined_reason"]
+
+    # Create uncalibrated probabilities under-predicting high-prevalence cohort (p_train=0.45 -> p_obs=0.80)
+    rng = np.random.default_rng(7)
+    n = 400
+    z_shift = -1.6
+    y = np.concatenate([np.ones(320, dtype=int), np.zeros(80, dtype=int)])
+    true_logit = np.where(y == 1, 1.2 + rng.normal(0, 0.6, size=n), -1.2 + rng.normal(0, 0.6, size=n))
+    z_pred = true_logit + z_shift
+    p_pred = 1.0 / (1.0 + np.exp(-z_pred))
+
+    cal = compute_calibration_slope_and_citl(y, p_pred)
+    assert cal["calibration_slope"] is not None and cal["calibration_slope"] > 0.5
+    alpha = cal["citl_alpha_given_slope_1"]
+    assert alpha is not None and alpha > 1.0
+    # Verify exact CITL fixed-point property: mean(sigmoid(z + alpha)) == observed_prevalence
+    recal_mean = float((1.0 / (1.0 + np.exp(-(np.log(p_pred / (1.0 - p_pred)) + alpha)))).mean())
+    assert recal_mean == pytest.approx(cal["observed_prevalence"], abs=1e-10)
+
+    recal = evaluate_prior_odds_recalibration(y, p_pred, train_prevalence=0.45)
+    assert recal["delta_logit_prior_odds"] > 1.0
+    assert recal["prior_odds_recalibrated"]["ece_10bin"] < recal["uncalibrated"]["ece_10bin"]
+    assert recal["residual_citl_after_prior_shift"] == pytest.approx(
+        recal["citl_alpha_given_slope_1"] - recal["delta_logit_prior_odds"],
+        abs=1e-12,
+    )
+
+
+def test_threshold_dca_curve_math_and_empty_guard() -> None:
+    """Verify Decision Curve Net Benefit formula and Wilson operating ratios."""
+    empty = compute_threshold_dca_curve(np.array([], dtype=int), np.array([], dtype=float))
+    assert empty["n"] == 0 and empty["cutoffs"] == []
+
+    # At 0.50: 4 TP, 1 FP, 1 FN, 4 TN (N=10, prev=0.5) -> NB = 4/10 - (1/10)*1 = 0.30
+    y = np.array([1, 1, 1, 1, 1, 0, 0, 0, 0, 0], dtype=int)
+    p = np.array([0.9, 0.8, 0.7, 0.6, 0.2, 0.7, 0.4, 0.3, 0.2, 0.1], dtype=float)
+    dca = compute_threshold_dca_curve(y, p, cutoffs=(0.50,))
+    row = dca["cutoffs"][0]
+    assert row["confusion_matrix"] == {"tn": 4, "fp": 1, "fn": 1, "tp": 4}
+    assert row["net_benefit_model"] == pytest.approx(0.30, abs=1e-12)
+    assert row["net_benefit_treat_all"] == pytest.approx(0.0, abs=1e-12)
+    assert row["net_benefit_treat_none"] == 0.0
+    assert row["sensitivity"]["numerator"] == 4 and row["sensitivity"]["denominator"] == 5

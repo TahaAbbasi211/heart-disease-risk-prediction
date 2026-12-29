@@ -179,3 +179,98 @@ Cleveland-trained `non_invasive_11` (`C=0.1`) was applied **with zero retraining
 - **Calibration vs. Ranking Discrimination in Switzerland (`N=123`, `115+ / 8-`):** In Switzerland, ranking discrimination (`ROC-AUC = 0.7620`, wide bootstrap CI due to having only **`8` negative patients**) is distinct from probability calibration: the uncalibrated mean model output is **`63.2%`** whereas the observed positive label share is **`93.5%`** (a gap exceeding 30 percentage points). Zero rows (`0/123`) qualify under `form_eligible_11` because `100%` record `chol = 0` (`-> NaN`), and `11` rows also carry negative `oldpeak`. Candidate contributors include severe referral base-rate shift (`93.5%` vs Cleveland `45.9%`), `100%` cholesterol missingness/imputation, potential site-specific measurement/coding differences, and applying Cleveland's prior intercept without local recalibration — **these observational findings do not isolate a single causal factor without targeted sensitivity experiments**.
 - **Small Negative-Class Sizes & Scarcity:** Small negative counts (`8` in Switzerland, `10` in VA `form_eligible_11`, `27` in Hungarian `form_eligible_11`, and empty `0/123` in Switzerland eligible) inflate confidence-interval widths on Specificity, NPV, and bootstrap ROC-AUC. Undefined cells (`0/0` or single-class/empty slices) are reported explicitly as `N/A`.
 - **Non-Causality of Coverage/Variant Differences & Pooling Limits:** Pooling three heterogeneous referral centers (`36.1%` Hungarian, `93.5%` Switzerland, `74.5%` VA) can artificially raise pooled ROC-AUC (`0.8649` cleaned vs `0.8913` / `0.7620` / `0.7442`) via between-hospital prevalence separation. Likewise, restricting to `158/617` form-eligible rows shifts pooled ROC-AUC from `0.8649` to `0.8186` due to **differential hospital dropout and case-mix selection** (Switzerland drops out `0/123`; Hungarian loses mostly lower-risk missing-`slope` rows), **not** as a causal measure of imputation efficacy.
+
+## 8. Calibration Slope, CITL & Prior-Odds Recalibration Diagnostics
+
+Decomposes probability miscalibration into **calibration slope**, **Calibration-in-the-Large (`CITL`, slope=1 intercept shift)**, and **analytic prior-odds intercept adjustment** (`delta_logit = log((p_target/(1-p_target)) / (p_train/(1-p_train)))`). Intercept shifts preserve rank-ordering (`ROC-AUC` unchanged) while separating pure baseline prevalence shift from feature/site shift.
+
+| Slice | N (Prev) | Mean Pred | Slope | CITL alpha | Uncal ECE -> Prior-Odds ECE -> CITL ECE | Uncal Brier -> Prior-Odds Brier | Residual CITL after Prior Shift |
+|---|---|---|---|---|---|---|---|
+| Cleveland `test_61` (`full_13`) | 61 (`45.9%`) | `0.504` | `1.507` | `-0.435` | `0.0825` -> `0.0825` -> `0.0735` | `0.0797` -> `0.0798` | `-0.437` |
+| Cleveland `test_61` (`non_invasive_11`) | 61 (`45.9%`) | `0.470` | `2.507` | `-0.065` | `0.1632` -> `0.1632` -> `0.1659` | `0.1036` -> `0.1036` | `-0.067` |
+| Hungarian (Cleaned) | 294 (`36.1%`) | `0.410` | `1.389` | `-0.315` | `0.0793` -> `0.0557` -> `0.0604` | `0.1259` -> `0.1234` | `+0.092` |
+| Hungarian (Eligible 11/11) | 94 (`71.3%`) | `0.686` | `1.270` | `+0.172` | `0.0478` -> `0.1181` -> `0.0660` | `0.1344` -> `0.1585` | `-0.903` |
+| Switzerland (Cleaned) | 123 (`93.5%`) | `0.632` | `0.989` | `+2.501` | `0.3044` -> `0.0286` -> `0.0344` | `0.1708` -> `0.0545` | `-0.330` |
+| Switzerland (Eligible 11/11) | 0 (`N/A`) | N/A | N/A | N/A | N/A (Empty cohort (n == 0).) | N/A | N/A |
+| VA Long Beach (Cleaned) | 200 (`74.5%`) | `0.621` | `0.828` | `+0.727` | `0.1243` -> `0.0720` -> `0.0812` | `0.1836` -> `0.1679` | `-0.511` |
+| VA Long Beach (Eligible 11/11) | 64 (`84.4%`) | `0.810` | `1.027` | `+0.265` | `0.0468` -> `0.1155` -> `0.0712` | `0.1169` -> `0.1351` | `-1.587` |
+| Pooled External (Cleaned) | 617 (`60.0%`) | `0.522` | `1.296` | `+0.449` | `0.0914` -> `0.0487` -> `0.0590` | `0.1536` -> `0.1468` | `-0.121` |
+| Pooled External (Eligible 11/11) | 158 (`76.6%`) | `0.736` | `1.202` | `+0.205` | `0.0473` -> `0.1246` -> `0.0528` | `0.1273` -> `0.1532` | `-1.146` |
+
+## 9. Multi-Threshold Operating Ratios & Decision Curve Net Benefit
+
+Reports operating characteristics with Wilson 95% score CIs and Decision Curve Analysis **Net Benefit** (`TP/N - (FP/N) * (p_t / (1 - p_t))`) across exploratory cutoffs `{0.20, 0.35, 0.50, 0.65}` (educational benchmarking only; not clinical decision thresholds).
+
+| Cohort / Model | Cutoff | Sens (k/n) | Spec (k/n) | PPV | NPV | NB Model | NB Treat-All | NB vs Best Default |
+|---|---|---|---|---|---|---|---|---|
+| Cleveland `test_61` (`full_13`) | `0.20` | 1.000 (`28/28`) | 0.636 (`21/33`) | 0.700 | 1.000 | `+0.410` | `+0.324` | `+0.086` |
+| Cleveland `test_61` (`full_13`) | `0.35` | 0.964 (`27/28`) | 0.818 (`27/33`) | 0.818 | 0.964 | `+0.390` | `+0.168` | `+0.222` |
+| Cleveland `test_61` (`full_13`) | `0.50` | 0.929 (`26/28`) | 0.848 (`28/33`) | 0.839 | 0.933 | `+0.344` | `-0.082` | `+0.344` |
+| Cleveland `test_61` (`full_13`) | `0.65` | 0.893 (`25/28`) | 0.909 (`30/33`) | 0.893 | 0.909 | `+0.319` | `-0.546` | `+0.319` |
+| Cleveland `test_61` (`non_invasive_11`) | `0.20` | 1.000 (`28/28`) | 0.545 (`18/33`) | 0.651 | 1.000 | `+0.398` | `+0.324` | `+0.074` |
+| Cleveland `test_61` (`non_invasive_11`) | `0.35` | 1.000 (`28/28`) | 0.667 (`22/33`) | 0.718 | 1.000 | `+0.362` | `+0.168` | `+0.194` |
+| Cleveland `test_61` (`non_invasive_11`) | `0.50` | 0.857 (`24/28`) | 0.909 (`30/33`) | 0.889 | 0.882 | `+0.344` | `-0.082` | `+0.344` |
+| Cleveland `test_61` (`non_invasive_11`) | `0.65` | 0.643 (`18/28`) | 0.970 (`32/33`) | 0.947 | 0.762 | `+0.265` | `-0.546` | `+0.265` |
+| Hungarian (Cleaned) | `0.20` | 0.943 (`100/106`) | 0.479 (`90/188`) | 0.505 | 0.938 | `+0.257` | `+0.201` | `+0.056` |
+| Hungarian (Cleaned) | `0.35` | 0.849 (`90/106`) | 0.745 (`140/188`) | 0.652 | 0.897 | `+0.218` | `+0.016` | `+0.202` |
+| Hungarian (Cleaned) | `0.50` | 0.745 (`79/106`) | 0.894 (`168/188`) | 0.798 | 0.862 | `+0.201` | `-0.279` | `+0.201` |
+| Hungarian (Cleaned) | `0.65` | 0.642 (`68/106`) | 0.936 (`176/188`) | 0.850 | 0.822 | `+0.155` | `-0.827` | `+0.155` |
+| Switzerland (Cleaned) | `0.20` | 0.991 (`114/115`) | 0.250 (`2/8`) | 0.950 | 0.667 | `+0.915` | `+0.919` | `-0.004` |
+| Switzerland (Cleaned) | `0.35` | 0.887 (`102/115`) | 0.375 (`3/8`) | 0.953 | 0.188 | `+0.807` | `+0.900` | `-0.093` |
+| Switzerland (Cleaned) | `0.50` | 0.757 (`87/115`) | 0.625 (`5/8`) | 0.967 | 0.152 | `+0.683` | `+0.870` | `-0.187` |
+| Switzerland (Cleaned) | `0.65` | 0.574 (`66/115`) | 0.750 (`6/8`) | 0.971 | 0.109 | `+0.506` | `+0.814` | `-0.308` |
+| VA Long Beach (Cleaned) | `0.20` | 0.987 (`147/149`) | 0.078 (`4/51`) | 0.758 | 0.667 | `+0.676` | `+0.681` | `-0.005` |
+| VA Long Beach (Cleaned) | `0.35` | 0.872 (`130/149`) | 0.392 (`20/51`) | 0.807 | 0.513 | `+0.567` | `+0.608` | `-0.041` |
+| VA Long Beach (Cleaned) | `0.50` | 0.812 (`121/149`) | 0.608 (`31/51`) | 0.858 | 0.525 | `+0.505` | `+0.490` | `+0.015` |
+| VA Long Beach (Cleaned) | `0.65` | 0.544 (`81/149`) | 0.725 (`37/51`) | 0.853 | 0.352 | `+0.275` | `+0.271` | `+0.004` |
+
+## 10. Leave-One-Center-Out Cross-Validation (`LOCO-CV`, 4 UCI Hospitals)
+
+Each iteration trains `non_invasive_11` (cleaned `chol/trestbps=0 -> NaN`, inner 5-fold CV `C` selection) on 3 hospitals and tests on the held-out 4th center:
+
+| Held-Out Center | Train N (Prev) | Selected `C` | Held-Out N (Prev) | ROC-AUC `[95% Boot CI]` | Brier | 10-Bin ECE | Slope / CITL |
+|---|---|---|---|---|---|---|---|
+| `cleveland` | 617 (`60.0%`) | `0.1` | 303 (`45.9%`) | 0.8683 `[0.827, 0.907]` | 0.1587 | 0.0960 | `1.250 / -0.548` |
+| `hungarian` | 626 (`64.4%`) | `0.1` | 294 (`36.1%`) | 0.8924 `[0.853, 0.930]` | 0.1644 | 0.1824 | `1.301 / -1.150` |
+| `switzerland` | 797 (`49.4%`) | `0.1` | 123 (`93.5%`) | 0.7446 `[0.524, 0.945]` | 0.1973 | 0.3288 | `0.858 / +2.785` |
+| `va` | 720 (`50.0%`) | `0.1` | 200 (`74.5%`) | 0.7510 `[0.662, 0.824]` | 0.1630 | 0.0835 | `0.726 / +0.185` |
+
+Summary across 4 held-out centers: mean `ROC-AUC = 0.8141 ± 0.0669`, mean `Brier = 0.1708`, mean `ECE = 0.1727` (Held-out centers span prevalence 36.1% (Hungarian) to 93.5% (Switzerland); cross-center averages summarize dispersion rather than a homogeneous population.).
+
+## 11. Imputation Strategy Sensitivity (Cleveland Nested `10×5` CV, External & LOCO)
+
+Cleveland has missingness only in ca/thal (4 and 2 rows); numeric vitals/labs are complete in Cleveland but heavily missing after zero-cleaning in external hospitals (chol=0: 100% Switzerland, 24.5% VA) and in multi-center LOCO-CV.
+
+| Context | Strategy | ROC-AUC | Brier | ECE |
+|---|---|---|---|---|
+| Cleveland Nested `10×5` (`full_13`) | Simple Median/Mode (production baseline) | `0.9121 ± 0.0327` | `0.1177` | `0.1191` |
+| Cleveland Nested `10×5` (`full_13`) | Simple Median/Mode + Missingness Indicator | `0.9117 ± 0.0318` | `0.1184` | `0.1162` |
+| Cleveland Nested `10×5` (`non_invasive_11`) | Simple Median/Mode (production baseline) (0/303 missing) | `0.8750 ± 0.0374` | `0.1452` | `0.1202` |
+| External `hungarian` (fit Cleveland 242) | Simple Median/Mode (production baseline) (`C=0.1`) | `0.8913` | `0.1259` | `0.0793` |
+| External `switzerland` (fit Cleveland 242) | Simple Median/Mode (production baseline) (`C=0.1`) | `0.7620` | `0.1708` | `0.3044` |
+| External `va` (fit Cleveland 242) | Simple Median/Mode (production baseline) (`C=0.1`) | `0.7442` | `0.1836` | `0.1243` |
+| External `pooled_external` (fit Cleveland 242) | Simple Median/Mode (production baseline) (`C=0.1`) | `0.8649` | `0.1536` | `0.0914` |
+| External `hungarian` (fit Cleveland 242) | Simple Median/Mode + Missingness Indicator (`C=0.1`) | `0.8913` | `0.1259` | `0.0793` |
+| External `switzerland` (fit Cleveland 242) | Simple Median/Mode + Missingness Indicator (`C=0.1`) | `0.7620` | `0.1708` | `0.3044` |
+| External `va` (fit Cleveland 242) | Simple Median/Mode + Missingness Indicator (`C=0.1`) | `0.7442` | `0.1836` | `0.1243` |
+| External `pooled_external` (fit Cleveland 242) | Simple Median/Mode + Missingness Indicator (`C=0.1`) | `0.8649` | `0.1536` | `0.0914` |
+| External `hungarian` (fit Cleveland 242) | IterativeImputer (numeric vitals) + Mode Categorical (`C=0.1`) | `0.8914` | `0.1259` | `0.0792` |
+| External `switzerland` (fit Cleveland 242) | IterativeImputer (numeric vitals) + Mode Categorical (`C=0.1`) | `0.7598` | `0.1694` | `0.3002` |
+| External `va` (fit Cleveland 242) | IterativeImputer (numeric vitals) + Mode Categorical (`C=0.1`) | `0.7475` | `0.1763` | `0.1084` |
+| External `pooled_external` (fit Cleveland 242) | IterativeImputer (numeric vitals) + Mode Categorical (`C=0.1`) | `0.8671` | `0.1509` | `0.0808` |
+| 4-Center `LOCO-CV` Mean | Simple Median/Mode (production baseline) | `0.8141` | `0.1708` | `0.1727` |
+| 4-Center `LOCO-CV` Mean | Simple Median/Mode + Missingness Indicator | `0.8121` | `0.1566` | `0.1453` |
+| 4-Center `LOCO-CV` Mean | IterativeImputer (numeric vitals) + Mode Categorical | `0.8175` | `0.1704` | `0.1674` |
+
+## 12. Interpretable Model Complexity Benchmark (Nested `10×5` CV, N=303)
+
+Compares production linear `LogisticRegression` (L2) against smooth quadratic splines (`SplineTransformer`) and sparse/elastic-net (`ElasticNet` via `saga`) inside the identical 50 outer splits:
+
+| Mode | Model | ROC-AUC (Mean ± SD [50-fold range]) | AP | Brier | 10-Bin ECE |
+|---|---|---|---|---|---|
+| `full_13` | Production L2 Linear LogReg | 0.912 ± 0.033 [0.850, 0.968] | 0.910 ± 0.033 [0.849, 0.966] | 0.118 ± 0.022 [0.082, 0.156] | 0.119 ± 0.025 [0.079, 0.170] |
+| `full_13` | Quadratic Spline LogReg | 0.917 ± 0.032 [0.856, 0.967] | 0.915 ± 0.034 [0.848, 0.966] | 0.134 ± 0.028 [0.095, 0.181] | 0.155 ± 0.048 [0.087, 0.249] |
+| `full_13` | ElasticNet LogReg (`saga`) | 0.912 ± 0.033 [0.852, 0.968] | 0.910 ± 0.032 [0.853, 0.966] | 0.118 ± 0.022 [0.082, 0.160] | 0.114 ± 0.023 [0.076, 0.152] |
+| `non_invasive_11` | Production L2 Linear LogReg | 0.875 ± 0.037 [0.799, 0.940] | 0.869 ± 0.040 [0.780, 0.933] | 0.145 ± 0.021 [0.116, 0.189] | 0.120 ± 0.025 [0.077, 0.163] |
+| `non_invasive_11` | Quadratic Spline LogReg | 0.874 ± 0.044 [0.791, 0.942] | 0.863 ± 0.047 [0.764, 0.941] | 0.158 ± 0.026 [0.118, 0.203] | 0.136 ± 0.043 [0.072, 0.227] |
+| `non_invasive_11` | ElasticNet LogReg (`saga`) | 0.876 ± 0.038 [0.799, 0.938] | 0.869 ± 0.040 [0.778, 0.937] | 0.144 ± 0.022 [0.107, 0.186] | 0.115 ± 0.030 [0.062, 0.168] |

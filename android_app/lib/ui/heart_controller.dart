@@ -134,6 +134,8 @@ class HeartController extends ChangeNotifier {
   double get whatIfThalach => _whatIfThalach;
   double get whatIfOldpeak => _whatIfOldpeak;
   bool get whatIfMaskInvasive => _whatIfMaskInvasive;
+  bool get canToggleWhatIfInvasive =>
+      _modeChoice == kModeFull13 && _ca != null && _thal != null;
   PredictionResult? get whatIfResult => _whatIfResult;
 
   void setModel(HeartModel model) {
@@ -167,9 +169,10 @@ class HeartController extends ChangeNotifier {
   void setModeChoice(String mode) {
     if (_modeChoice == mode) return;
     _modeChoice = mode;
-    if (!_whatIfCustomized) {
-      _whatIfMaskInvasive =
-          mode == kModeNonInvasive11 || _ca == null || _thal == null;
+    if (!canToggleWhatIfInvasive) {
+      _whatIfMaskInvasive = true;
+    } else if (!_whatIfCustomized) {
+      _whatIfMaskInvasive = false;
     }
     recompute();
   }
@@ -213,9 +216,10 @@ class HeartController extends ChangeNotifier {
   void setCa(double? v) {
     _ca = v;
     _touchedFields.add('ca');
-    if (!_whatIfCustomized) {
-      _whatIfMaskInvasive =
-          _modeChoice == kModeNonInvasive11 || _ca == null || _thal == null;
+    if (!canToggleWhatIfInvasive) {
+      _whatIfMaskInvasive = true;
+    } else if (!_whatIfCustomized) {
+      _whatIfMaskInvasive = false;
     }
     recompute();
   }
@@ -223,9 +227,10 @@ class HeartController extends ChangeNotifier {
   void setThal(double? v) {
     _thal = v;
     _touchedFields.add('thal');
-    if (!_whatIfCustomized) {
-      _whatIfMaskInvasive =
-          _modeChoice == kModeNonInvasive11 || _ca == null || _thal == null;
+    if (!canToggleWhatIfInvasive) {
+      _whatIfMaskInvasive = true;
+    } else if (!_whatIfCustomized) {
+      _whatIfMaskInvasive = false;
     }
     recompute();
   }
@@ -310,7 +315,11 @@ class HeartController extends ChangeNotifier {
     if (chol != null) _whatIfChol = chol;
     if (thalach != null) _whatIfThalach = thalach;
     if (oldpeak != null) _whatIfOldpeak = oldpeak;
-    if (maskInvasive != null) _whatIfMaskInvasive = maskInvasive;
+    if (maskInvasive != null) {
+      _whatIfMaskInvasive = canToggleWhatIfInvasive ? maskInvasive : true;
+    } else if (!canToggleWhatIfInvasive) {
+      _whatIfMaskInvasive = true;
+    }
     _recomputeWhatIfOnly();
     notifyListeners();
   }
@@ -523,12 +532,15 @@ class HeartController extends ChangeNotifier {
     sim['chol'] = _whatIfChol;
     sim['thalach'] = _whatIfThalach;
     sim['oldpeak'] = _whatIfOldpeak;
-    if (_whatIfMaskInvasive) {
+    final bool effectiveMask =
+        !canToggleWhatIfInvasive || _whatIfMaskInvasive;
+    if (effectiveMask) {
+      _whatIfMaskInvasive = true;
       sim['ca'] = null;
       sim['thal'] = null;
     }
 
-    final reqMode = _whatIfMaskInvasive
+    final reqMode = effectiveMask
         ? kModeNonInvasive11
         : (_modeChoice == kModeFull13 && sim['ca'] != null && sim['thal'] != null
             ? kModeAuto

@@ -426,6 +426,12 @@ void main() {
     expect(fullMeta.test61.averagePrecision, closeTo(fullMeta.test61.prAuc, 1e-12));
     expect(fullMeta.test61.rocAucCi95, isNotNull);
     expect(fullMeta.test61.rocAucCi95!.length, 2);
+    expect(fullMeta.test61.averagePrecisionCi95, isNotNull);
+    expect(fullMeta.test61.threshold05, isNotNull);
+    expect(fullMeta.test61.threshold05!.sensitivity.numerator, 26);
+    expect(fullMeta.test61.threshold05!.sensitivity.denominator, 28);
+    expect(fullMeta.test61.threshold05!.specificity.numerator, 28);
+    expect(fullMeta.test61.threshold05!.specificity.denominator, 33);
 
     final ext = model.externalValidation!;
     final swz = ext.cohorts['switzerland']!;

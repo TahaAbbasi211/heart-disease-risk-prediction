@@ -424,6 +424,10 @@ def test_stage7_educational_interpretation_locale_invariance_and_model_card() ->
     assert "Nested 10×5" in en_md
     assert "AP (PR-AUC)" in en_md
     assert "`0/123` · `N/A`" in en_md
+    assert "[0.923, 0.996]" in en_md
+    assert "[0.851, 0.929]" in en_md
+    en_captions = "\n".join(c.value for c in at.caption)
+    assert "26/28" in en_captions
 
     # Switch to Persian and verify exact numerical invariance + Persian cues
     at.radio(key="lang").set_value("fa").run()
@@ -445,3 +449,82 @@ def test_stage7_educational_interpretation_locale_invariance_and_model_card() ->
     assert "direction: rtl" in fa_md
     assert ".ltr-iso" in fa_md
     assert "`0/123` · `N/A`" in fa_md
+    fa_captions = "\n".join(c.value for c in at.caption)
+    assert "حساسیت `26/28`" in fa_captions
+
+
+def test_web_what_if_sensitivity_parity_disabled_mask_and_reset() -> None:
+    """Verify web What-If sliders, invasive-mask guard, reset, and bilingual captions."""
+    engine = load_default_engine()
+    hi_full = CLINICAL_PRESETS["high_risk_full"]["inputs"]
+
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+
+    # Load Full-13 preset -> What-If invasive mask starts unchecked & enabled
+    at.button(key="preset_high_risk_full").click().run()
+    assert not at.exception
+    mask_cb = at.checkbox(key="whatif_mask_invasive")
+    assert mask_cb.disabled is False
+    assert mask_cb.value is False
+    base_prob = at.session_state["last_prediction_probability"]
+    assert at.session_state["last_whatif_probability"] == pytest.approx(base_prob, abs=1e-12)
+
+    # Adjust cholesterol and toggle invasive mask -> matches engine non_invasive_11 prediction
+    at.slider(key="whatif_chol").set_value(180)
+    at.checkbox(key="whatif_mask_invasive").set_value(True)
+    at.run()
+    assert not at.exception
+    expected_sim = engine.predict(
+        {**hi_full, "chol": 180, "ca": None, "thal": None},
+        mode="non_invasive_11",
+    )
+    assert at.session_state["last_whatif_probability"] == pytest.approx(
+        expected_sim.probability, abs=1e-12
+    )
+
+    # Reset What-If sliders back to baseline
+    at.button(key="btn_whatif_reset").click().run()
+    assert not at.exception
+    assert at.slider(key="whatif_chol").value == int(hi_full["chol"])  # type: ignore[arg-type]
+    assert at.checkbox(key="whatif_mask_invasive").value is False
+    assert at.session_state["last_whatif_probability"] == pytest.approx(base_prob, abs=1e-12)
+
+    # Switch to non-invasive preset -> What-If mask checkbox must be locked/disabled
+    at.button(key="preset_high_risk_non_invasive").click().run()
+    assert not at.exception
+    ni_cb = at.checkbox(key="whatif_mask_invasive")
+    assert ni_cb.disabled is True
+    assert ni_cb.value is True
+    assert any("Already evaluating" in c.value for c in at.caption)
+
+    # Persian What-If non-causal framing check
+    at.radio(key="lang").set_value("fa").run()
+    assert not at.exception
+    assert any("توصیفی و غیرعلّی" in c.value for c in at.caption)
+
+
+def test_web_handles_validation_error_gracefully_and_clears_stale_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ValidationError from engine.predict renders bilingual error card & clears stale values."""
+    from heart_risk import ValidationError  # noqa: E402
+    from heart_risk.engine import HeartRiskEngine  # noqa: E402
+
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    at.button(key="preset_low_risk").click().run()
+    assert not at.exception
+    assert at.session_state["last_prediction_probability"] is not None
+    assert at.session_state["last_whatif_probability"] is not None
+
+    def _raise_validation(*args, **kwargs):  # noqa: ARG001
+        raise ValidationError("Simulated out-of-range test value")
+
+    monkeypatch.setattr(HeartRiskEngine, "predict", _raise_validation)
+    at.radio(key="lang").set_value("fa").run()
+    assert not at.exception
+    assert at.session_state["last_prediction_probability"] is None
+    assert at.session_state["last_prediction_mode"] is None
+    assert at.session_state["last_prediction_z"] is None
+    assert at.session_state["last_whatif_probability"] is None
+    assert any("نامعتبر بودن" in e.value and e.icon == ":material/error:" for e in at.error)

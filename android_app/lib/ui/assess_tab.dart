@@ -160,6 +160,8 @@ class AssessTab extends StatelessWidget {
                         moderateMax: model.moderateMax,
                         riskBand: result.riskBand,
                         size: 124,
+                        semanticLabel:
+                            '${s.s('estimatedProbability')} ${(result.probability * 100).toStringAsFixed(1)}%',
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -191,16 +193,6 @@ class AssessTab extends StatelessWidget {
                                 ),
                               ],
                             ),
-                            if (controller.hasErrors) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                s.s('fixValidationPrompt'),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: pal.highRisk,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),

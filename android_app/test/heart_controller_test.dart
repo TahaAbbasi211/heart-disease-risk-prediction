@@ -153,4 +153,68 @@ void main() {
       expect(ctrl.result, isNull, reason: 'Expected null result for "$bad"');
     }
   });
+
+  test('round-trip full_13 -> non_invasive_11 -> full_13 preserves ca/thal and exact probabilities', () {
+    final ctrl = HeartController(initialModel: model);
+    addTearDown(ctrl.dispose);
+    _enterDefaultProfile(ctrl);
+    ctrl.setCa(3.0);
+    ctrl.setThal(7.0);
+
+    final expectedFull = model.predict(
+      {...kDefaultInputs, 'ca': 3.0, 'thal': 7.0},
+      mode: kModeAuto,
+    );
+    final expectedNi = model.predict(
+      {...kDefaultInputs, 'ca': null, 'thal': null},
+      mode: kModeNonInvasive11,
+    );
+
+    expect(ctrl.result!.mode, kModeFull13);
+    expect(ctrl.result!.probability, closeTo(expectedFull.probability, 1e-12));
+
+    ctrl.setModeChoice(kModeNonInvasive11);
+    expect(ctrl.result!.mode, kModeNonInvasive11);
+    expect(ctrl.result!.probability, closeTo(expectedNi.probability, 1e-12));
+    expect(ctrl.ca, 3.0);
+    expect(ctrl.thal, 7.0);
+
+    ctrl.setModeChoice(kModeFull13);
+    expect(ctrl.ca, 3.0);
+    expect(ctrl.thal, 7.0);
+    expect(ctrl.result!.mode, kModeFull13);
+    expect(ctrl.result!.probability, closeTo(expectedFull.probability, 1e-12));
+  });
+
+  test('canToggleWhatIfInvasive tracks mode and ca/thal presence strictly', () {
+    final ctrl = HeartController(initialModel: model);
+    addTearDown(ctrl.dispose);
+    _enterDefaultProfile(ctrl);
+
+    expect(ctrl.canToggleWhatIfInvasive, isTrue);
+    expect(ctrl.whatIfMaskInvasive, isFalse);
+
+    // Masking via What-If keeps switch toggleable when baseline has observed ca/thal
+    ctrl.updateWhatIf(maskInvasive: true);
+    expect(ctrl.canToggleWhatIfInvasive, isTrue);
+    expect(ctrl.whatIfMaskInvasive, isTrue);
+    ctrl.updateWhatIf(maskInvasive: false);
+    expect(ctrl.whatIfMaskInvasive, isFalse);
+
+    // Switching to non_invasive_11 disables toggle and locks maskInvasive=true
+    ctrl.setModeChoice(kModeNonInvasive11);
+    expect(ctrl.canToggleWhatIfInvasive, isFalse);
+    expect(ctrl.whatIfMaskInvasive, isTrue);
+    ctrl.updateWhatIf(maskInvasive: false);
+    expect(ctrl.whatIfMaskInvasive, isTrue);
+
+    // Setting ca=null in full_13 also disables toggle and locks maskInvasive=true
+    ctrl.setModeChoice(kModeFull13);
+    expect(ctrl.canToggleWhatIfInvasive, isTrue);
+    ctrl.setCa(null);
+    expect(ctrl.canToggleWhatIfInvasive, isFalse);
+    expect(ctrl.whatIfMaskInvasive, isTrue);
+    ctrl.updateWhatIf(maskInvasive: false);
+    expect(ctrl.whatIfMaskInvasive, isTrue);
+  });
 }

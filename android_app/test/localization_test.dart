@@ -112,6 +112,13 @@ void main() {
       expect(pubspec.contains('flutter_localizations'), isTrue);
     });
 
+    test('AndroidManifest disables Auto Backup and declares zero INTERNET permission', () {
+      final manifest = File('android/app/src/main/AndroidManifest.xml')
+          .readAsStringSync();
+      expect(manifest.contains('android:allowBackup="false"'), isTrue);
+      expect(manifest.contains('android.permission.INTERNET'), isFalse);
+    });
+
     test('option codes stay invariant across languages', () {
       expect(kCpOptions.map((o) => o.code).toList(), [1, 2, 3, 4]);
       expect(kThalOptions.map((o) => o.code).toList(), [3, 6, 7, null]);

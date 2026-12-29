@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -208,3 +209,72 @@ def test_runtime_modules_never_import_ml_or_scripts() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_presets_and_bounds_match_between_python_and_dart() -> None:
+    """Ensure NUMERIC_BOUNDS, DEFAULT_INPUTS, and CLINICAL_PRESETS match Dart definitions."""
+    from heart_risk.presets import CLINICAL_PRESETS, DEFAULT_INPUTS, NUMERIC_BOUNDS
+
+    heart_model_src = (ROOT / "android_app" / "lib" / "heart_model.dart").read_text(encoding="utf-8")
+    presets_dart_src = (ROOT / "android_app" / "lib" / "presets.dart").read_text(encoding="utf-8")
+
+    bounds_match = re.search(
+        r"kNumericBounds\s*=\s*<String,\s*\(\{double min, double max\}\)>\{(?P<body>.*?)\};",
+        heart_model_src,
+        re.DOTALL,
+    )
+    assert bounds_match is not None
+    dart_bounds = {
+        m.group(1): (float(m.group(2)), float(m.group(3)))
+        for m in re.finditer(
+            r"'([a-z_]+)'\s*:\s*\(\s*min:\s*([0-9.]+)\s*,\s*max:\s*([0-9.]+)\s*\)",
+            bounds_match.group("body"),
+        )
+    }
+    assert set(dart_bounds.keys()) == set(NUMERIC_BOUNDS.keys())
+    for col, (lo, hi) in NUMERIC_BOUNDS.items():
+        assert dart_bounds[col] == pytest.approx((float(lo), float(hi)))
+
+    def _parse_dart_input_map(body: str) -> dict[str, float | None]:
+        out: dict[str, float | None] = {}
+        for m in re.finditer(r"'([a-z_]+)'\s*:\s*(null|-?[0-9]+(?:\.[0-9]+)?)", body):
+            out[m.group(1)] = None if m.group(2) == "null" else float(m.group(2))
+        return out
+
+    defaults_match = re.search(
+        r"kDefaultInputs\s*=\s*<String,\s*double\?>\{(?P<body>.*?)\};",
+        presets_dart_src,
+        re.DOTALL,
+    )
+    assert defaults_match is not None
+    dart_defaults = _parse_dart_input_map(defaults_match.group("body"))
+    assert set(dart_defaults.keys()) == set(DEFAULT_INPUTS.keys())
+    for col, val in DEFAULT_INPUTS.items():
+        assert dart_defaults[col] == (None if val is None else pytest.approx(float(val)))
+
+    mode_const_map = {
+        "kModeFull13": "full_13",
+        "kModeNonInvasive11": "non_invasive_11",
+    }
+    preset_pattern = re.compile(
+        r"ClinicalPreset\(\s*id:\s*'([^']+)'.*?expectedMode:\s*(\w+),\s*"
+        r"expectedBand:\s*RiskBand\.(\w+),\s*inputs:\s*<String,\s*double\?>\{(.*?)\}\s*,?\s*\)",
+        re.DOTALL,
+    )
+    dart_presets = {}
+    for m in preset_pattern.finditer(presets_dart_src):
+        dart_presets[m.group(1)] = {
+            "expected_mode": mode_const_map[m.group(2)],
+            "expected_band": m.group(3),
+            "inputs": _parse_dart_input_map(m.group(4)),
+        }
+    assert set(dart_presets.keys()) == set(CLINICAL_PRESETS.keys())
+    for pid, py_preset in CLINICAL_PRESETS.items():
+        dp = dart_presets[pid]
+        assert dp["expected_mode"] == py_preset["expected_mode"], pid
+        assert dp["expected_band"] == py_preset["expected_band"], pid
+        assert set(dp["inputs"].keys()) == set(py_preset["inputs"].keys()), pid
+        for col, py_val in py_preset["inputs"].items():
+            assert dp["inputs"][col] == (
+                None if py_val is None else pytest.approx(float(py_val))
+            ), f"{pid}.{col}"
