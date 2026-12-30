@@ -147,9 +147,27 @@ class ExplainTab extends StatelessWidget {
     final whatIf = controller.whatIfResult ?? res;
     final probDelta = (whatIf.probability - res.probability) * 100.0;
     final deltaSign = probDelta >= 0 ? '+' : '';
+    final deltaNumStr = '$deltaSign${probDelta.toStringAsFixed(1)}';
+    final ppUnit = s.s('whatIfPpUnit');
+    final baseModelLabel = res.mode == kModeFull13
+        ? s.s('modeBadgeFull')
+        : s.s('modeBadgeNi');
+    final simModelLabel = whatIf.mode == kModeFull13
+        ? s.s('modeBadgeFull')
+        : s.s('modeBadgeNi');
     final deltaColor = probDelta.abs() < 0.05
         ? pal.textMuted
         : (probDelta > 0 ? pal.highRisk : pal.lowRisk);
+
+    int intDivisions(String col) {
+      final b = kNumericBounds[col]!;
+      return (b.max - b.min).round();
+    }
+
+    int oldpeakDigits(double val) {
+      final r1 = (val * 10.0).roundToDouble() / 10.0;
+      return (val - r1).abs() > 1e-6 ? 2 : 1;
+    }
 
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 12, 16, bottomDockPadding),
@@ -301,50 +319,80 @@ class ExplainTab extends StatelessWidget {
                     color: pal.colorForBand(whatIf.riskBand),
                   ),
                   _StatBox(
+                    key: const ValueKey('what_if_delta_box'),
                     label: s.s('whatIfDelta'),
-                    value: '$deltaSign${probDelta.toStringAsFixed(1)}%',
+                    value: deltaNumStr,
+                    unitSuffix: ppUnit,
+                    valueKey: const ValueKey('what_if_delta_value'),
                     color: deltaColor,
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
+              Text(
+                s.sf('whatIfModelsFmt', {
+                  'base': baseModelLabel,
+                  'sim': simModelLabel,
+                }),
+                key: const ValueKey('what_if_models_summary'),
+                style: theme.textTheme.labelSmall?.copyWith(color: pal.textMuted),
+              ),
+              if (whatIf.mode != res.mode) ...[
+                const SizedBox(height: 4),
+                Text(
+                  s.s('whatIfModeDiffNote'),
+                  key: const ValueKey('what_if_mode_diff_note'),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: pal.moderateRisk,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               _WhatIfSlider(
+                sliderKey: const ValueKey('slider_what_if_trestbps'),
                 label: s.s('trestbps'),
                 value: controller.whatIfTrestbps,
                 min: kNumericBounds['trestbps']!.min,
                 max: kNumericBounds['trestbps']!.max,
+                divisions: intDivisions('trestbps'),
                 digits: 0,
                 onChanged: (v) => controller.updateWhatIf(trestbps: v),
               ),
               _WhatIfSlider(
+                sliderKey: const ValueKey('slider_what_if_chol'),
                 label: s.s('chol'),
                 value: controller.whatIfChol,
                 min: kNumericBounds['chol']!.min,
                 max: kNumericBounds['chol']!.max,
+                divisions: intDivisions('chol'),
                 digits: 0,
                 onChanged: (v) => controller.updateWhatIf(chol: v),
               ),
               _WhatIfSlider(
+                sliderKey: const ValueKey('slider_what_if_thalach'),
                 label: s.s('thalach'),
                 value: controller.whatIfThalach,
                 min: kNumericBounds['thalach']!.min,
                 max: kNumericBounds['thalach']!.max,
+                divisions: intDivisions('thalach'),
                 digits: 0,
                 onChanged: (v) => controller.updateWhatIf(thalach: v),
               ),
               _WhatIfSlider(
+                sliderKey: const ValueKey('slider_what_if_oldpeak'),
                 label: s.s('oldpeak'),
                 value: controller.whatIfOldpeak,
                 min: kNumericBounds['oldpeak']!.min,
                 max: kNumericBounds['oldpeak']!.max,
                 divisions: 70,
-                digits: 1,
+                digits: oldpeakDigits(controller.whatIfOldpeak),
                 onChanged: (v) => controller.updateWhatIf(oldpeak: v),
               ),
               Row(
                 children: [
                   Expanded(
                     child: InkWell(
+                      key: const ValueKey('label_what_if_invasive'),
                       borderRadius: BorderRadius.circular(8),
                       onTap: controller.canToggleWhatIfInvasive
                           ? () => controller.updateWhatIf(
@@ -367,20 +415,20 @@ class ExplainTab extends StatelessWidget {
                   const SizedBox(width: 8),
                   Switch(
                     key: const ValueKey('switch_what_if_invasive'),
-                    value: controller.canToggleWhatIfInvasive
-                        ? controller.whatIfMaskInvasive
-                        : true,
+                    value: controller.whatIfMaskInvasive,
                     onChanged: controller.canToggleWhatIfInvasive
                         ? (val) => controller.updateWhatIf(maskInvasive: val)
                         : null,
                   ),
                 ],
               ),
-              if (!controller.canToggleWhatIfInvasive)
+              if (controller.isWhatIfInvasiveForced)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
-                    s.s('whatIfInvasiveDisabledNote'),
+                    controller.modeChoice == kModeNonInvasive11
+                        ? s.sf('whatIfForcedModeNote', {'mode': baseModelLabel})
+                        : s.s('whatIfInvasiveDisabledNote'),
                     key: const ValueKey('what_if_invasive_disabled_note'),
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: pal.textMuted,
@@ -445,14 +493,19 @@ class ExplainTab extends StatelessWidget {
 
 class _StatBox extends StatelessWidget {
   const _StatBox({
+    super.key,
     required this.label,
     required this.value,
     required this.color,
+    this.unitSuffix,
+    this.valueKey,
   });
 
   final String label;
   final String value;
   final Color color;
+  final String? unitSuffix;
+  final Key? valueKey;
 
   @override
   Widget build(BuildContext context) {
@@ -473,16 +526,32 @@ class _StatBox extends StatelessWidget {
             style: theme.textTheme.labelSmall?.copyWith(color: pal.textMuted),
           ),
           const SizedBox(height: 2),
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Text(
-              value,
-              style: tabularStyle(
-                theme.textTheme.titleMedium,
-                color: color,
-                fontWeight: FontWeight.w800,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  value,
+                  key: valueKey,
+                  style: tabularStyle(
+                    theme.textTheme.titleMedium,
+                    color: color,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
-            ),
+              if (unitSuffix != null) ...[
+                const SizedBox(width: 4),
+                Text(
+                  unitSuffix!,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
           ),
         ],
       ),
@@ -499,6 +568,7 @@ class _WhatIfSlider extends StatelessWidget {
     required this.digits,
     required this.onChanged,
     this.divisions,
+    this.sliderKey,
   });
 
   final String label;
@@ -508,6 +578,7 @@ class _WhatIfSlider extends StatelessWidget {
   final int digits;
   final int? divisions;
   final ValueChanged<double> onChanged;
+  final Key? sliderKey;
 
   @override
   Widget build(BuildContext context) {
@@ -543,6 +614,7 @@ class _WhatIfSlider extends StatelessWidget {
           ],
         ),
         Slider(
+          key: sliderKey,
           value: value.clamp(min, max),
           min: min,
           max: max,

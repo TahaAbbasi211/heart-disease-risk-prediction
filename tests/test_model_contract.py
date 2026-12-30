@@ -108,3 +108,70 @@ def test_weight_for_returns_exact_model_weight_and_rejects_unknown() -> None:
         engine.weight_for("invalid_mode", "num__age")
     with pytest.raises(ValidationError):
         engine.weight_for("non_invasive_11", "cat__ca_0.0")
+
+
+def _mutate_model_case(spec: dict[str, Any], mutation: str) -> dict[str, Any]:
+    s = copy.deepcopy(spec)
+    if mutation == "schema_version_float":
+        s["schema_version"] = 2.0
+    elif mutation == "default_mode_null":
+        s["default_mode"] = None
+    elif mutation == "positive_class_zero":
+        s["positive_class"] = 0
+    elif mutation == "positive_class_bool":
+        s["positive_class"] = True
+    elif mutation == "positive_class_label_healthy":
+        s["positive_class_label"] = "healthy"
+    elif mutation == "disallowed_sex_category_9":
+        s["models"]["full_13"]["categorical"]["sex"]["categories"] = [0.0, 9.0]
+        feats = s["models"]["full_13"]["output_features"]
+        feats[feats.index("cat__sex_1.0")] = "cat__sex_9.0"
+    elif mutation == "strip_optional_metadata":
+        s.pop("metadata", None)
+        s.pop("positive_class", None)
+        s.pop("positive_class_label", None)
+        for m in s["models"].values():
+            m.pop("metadata", None)
+    elif mutation in ("ap_standard_only", "pr_auc_legacy_only", "ap_and_pr_auc_equal"):
+        drop_key = "pr_auc" if mutation == "ap_standard_only" else "average_precision"
+        for m in s["models"].values():
+            meta = m["metadata"]
+            for sec in ("cv_10x5_repeated", "cv_10x5_nested", "test_61"):
+                block = meta.get(sec)
+                if isinstance(block, dict):
+                    if mutation == "ap_and_pr_auc_equal":
+                        if "average_precision" in block and "pr_auc" not in block:
+                            block["pr_auc"] = copy.deepcopy(block["average_precision"])
+                    else:
+                        if drop_key == "average_precision" and "pr_auc" not in block and "average_precision" in block:
+                            block["pr_auc"] = copy.deepcopy(block["average_precision"])
+                        block.pop(drop_key, None)
+        ext = s.get("metadata", {}).get("external_validation", {}).get("cohorts", {})
+        for c in ext.values():
+            for var in ("raw", "impossible_zeros_as_nan", "form_eligible_11"):
+                vblk = c.get(var)
+                if isinstance(vblk, dict) and mutation != "ap_and_pr_auc_equal":
+                    vblk.pop(drop_key, None)
+    elif mutation == "ap_and_pr_auc_contradictory":
+        rep = s["models"]["full_13"]["metadata"]["cv_10x5_repeated"]
+        rep["pr_auc"] = copy.deepcopy(rep["average_precision"])
+        rep["pr_auc"]["mean"] = float(rep["average_precision"]["mean"]) - 0.10
+    else:
+        raise AssertionError(f"Unknown fixture mutation {mutation!r}")
+    return s
+
+
+def test_shared_contract_model_fixtures() -> None:
+    """Shared model contract fixtures verified identically by pytest and flutter test."""
+    fixtures = json.loads(
+        (ROOT / "mobile_export" / "contract_fixtures.json").read_text(encoding="utf-8")
+    )
+    base = _base_spec()
+    for case in fixtures["model_contract_cases"]:
+        mutated = _mutate_model_case(base, case["mutation"])
+        if case["expect_accept"]:
+            eng = HeartRiskEngine(mutated)
+            assert eng.default_mode in ("full_13", "non_invasive_11")
+        else:
+            with pytest.raises(ValidationError, match=r".+"):
+                HeartRiskEngine(mutated)

@@ -11,6 +11,13 @@ NUMERIC_BOUNDS: dict[str, tuple[float, float]] = {
     "thalach": (60.0, 220.0),
     "oldpeak": (0.0, 7.0),
 }
+INTEGER_NUMERIC_COLS: tuple[str, ...] = ("age", "trestbps", "chol", "thalach")
+DEFAULT_LOW_MAX: float = 0.35
+DEFAULT_MODERATE_MAX: float = 0.65
+DEFAULT_RISK_BANDS: dict[str, float] = {
+    "low_max": DEFAULT_LOW_MAX,
+    "moderate_max": DEFAULT_MODERATE_MAX,
+}
 
 CATEGORICAL_CODES: dict[str, tuple[int, ...]] = {
     "sex": (0, 1),

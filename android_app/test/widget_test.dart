@@ -12,7 +12,7 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +20,7 @@ import 'package:heart_risk_offline/heart_model.dart';
 import 'package:heart_risk_offline/l10n/strings.dart';
 import 'package:heart_risk_offline/main.dart';
 import 'package:heart_risk_offline/presets.dart';
+import 'package:heart_risk_offline/ui/instrument_shell.dart';
 import 'package:heart_risk_offline/ui/theme.dart';
 import 'package:heart_risk_offline/ui/widgets/probability_gauge.dart';
 
@@ -108,11 +109,15 @@ void main() {
       findsOneWidget,
     );
 
-    // Scroll back to top and choose High-risk Full 13 -> 99.7%
+    // Scroll preset deck clearly above bottom dock and choose High-risk Full 13 -> 99.7%
     await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('disclaimer_card')),
+      find.byKey(const ValueKey('preset_deck')),
       -300.0,
       scrollable: find.byType(Scrollable).first,
+    );
+    await Scrollable.ensureVisible(
+      tester.element(find.byKey(const ValueKey('preset_deck'))),
+      alignment: 0.35,
     );
     await tester.pumpAndSettle();
 
@@ -411,7 +416,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(expectedPct), findsOneWidget);
 
-      // Explain tab What-If must reflect fresh baseline (maskInvasive == false -> Delta +0.0%)
+      // Explain tab What-If must reflect fresh baseline (maskInvasive == false -> Delta +0.0 percentage points)
       await tester.tap(find.byKey(const ValueKey('nav_explain')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('explain_equation_card')), findsOneWidget);
@@ -421,7 +426,17 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      expect(find.text('+0.0%'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('what_if_delta_box')),
+          matching: find.text('+0.0'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(lang == 'fa' ? 'واحد درصد' : 'percentage points'),
+        findsOneWidget,
+      );
     }
 
     await runFlow('en');
@@ -709,5 +724,322 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.textContaining('0.8913 [0.851, 0.929]'), findsOneWidget);
+  });
+
+  testWidgets('dock destinations expose SemanticsAction.tap and switch tabs via semantics owner in EN and FA',
+      (tester) async {
+    Future<void> verifyLocale(String lang) async {
+      appLocaleNotifier.value = Locale(lang);
+      await tester.binding.setSurfaceSize(const Size(430, 920));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        HeartRiskApp(key: ValueKey('dock_sem_$lang'), model: model),
+      );
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpAndSettle();
+        // Load Low-Risk sample to verify form values survive semantic navigation
+        await tester.tap(find.byKey(const ValueKey('preset_low_risk')));
+        await tester.pumpAndSettle();
+        final expectedLowProb = model.predict(kClinicalPresets.first.inputs).probability;
+        final expectedLowPct = '${(expectedLowProb * 100).toStringAsFixed(1)}%';
+        expect(find.text(expectedLowPct), findsOneWidget);
+
+        final missing = <String>[];
+        for (final key in ['nav_assess', 'nav_explain', 'nav_lab']) {
+          final node = tester.getSemantics(find.byKey(ValueKey(key)));
+          if (!node.getSemanticsData().hasAction(SemanticsAction.tap)) {
+            missing.add(key);
+          }
+        }
+        expect(missing, isEmpty, reason: 'Locale $lang missing tap action');
+
+        final s = lang == 'fa'
+            ? const AppStrings(Locale('fa'))
+            : const AppStrings(Locale('en'));
+
+        final assessNode =
+            tester.getSemantics(find.byKey(const ValueKey('nav_assess')));
+        expect(assessNode.label, contains(s.s('navAssess')));
+        expect(assessNode.flagsCollection.isButton, isTrue);
+        expect(assessNode.flagsCollection.isSelected, Tristate.isTrue);
+
+        // Activate Explain tab through its owning SemanticsOwner
+        final explainNode =
+            tester.getSemantics(find.byKey(const ValueKey('nav_explain')));
+        expect(explainNode.label, contains(s.s('navExplain')));
+        expect(explainNode.flagsCollection.isSelected, Tristate.isFalse);
+        explainNode.owner!.performAction(explainNode.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .getSemantics(find.byKey(const ValueKey('nav_explain')))
+              .flagsCollection
+              .isSelected,
+          Tristate.isTrue,
+        );
+        expect(
+          tester
+              .getSemantics(find.byKey(const ValueKey('nav_assess')))
+              .flagsCollection
+              .isSelected,
+          Tristate.isFalse,
+        );
+        expect(find.byKey(const ValueKey('explain_equation_card')), findsOneWidget);
+
+        // Activate Lab & Info tab through its owning SemanticsOwner
+        final labNode = tester.getSemantics(find.byKey(const ValueKey('nav_lab')));
+        expect(labNode.label, contains(s.s('navLabInfo')));
+        labNode.owner!.performAction(labNode.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .getSemantics(find.byKey(const ValueKey('nav_lab')))
+              .flagsCollection
+              .isSelected,
+          Tristate.isTrue,
+        );
+        expect(find.byKey(const ValueKey('lab_internal_card')), findsOneWidget);
+
+        // Return to Assess via owning SemanticsOwner and confirm form values & result stayed intact
+        final assessBack =
+            tester.getSemantics(find.byKey(const ValueKey('nav_assess')));
+        assessBack.owner!.performAction(assessBack.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(find.text(expectedLowPct), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('field_chol')),
+          240.0,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('118'), findsWidgets);
+        expect(find.text('195'), findsWidgets);
+      } finally {
+        handle.dispose();
+      }
+    }
+
+    await verifyLocale('en');
+    await verifyLocale('fa');
+  });
+
+  testWidgets('semantic tap on InstrumentShell dock invokes selection once without double trigger',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(430, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var builds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            builds++;
+            return InstrumentShell(model: model, initialTab: 0);
+          },
+        ),
+      ),
+    );
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pumpAndSettle();
+      final explainNode =
+          tester.getSemantics(find.byKey(const ValueKey('nav_explain')));
+      explainNode.owner!.performAction(explainNode.id, SemanticsAction.tap);
+      await tester.pumpAndSettle();
+      // Semantic tap should move strictly once to tab 1 (Explain) and leave parent builds constant.
+      expect(builds, 1);
+      expect(
+        tester
+            .getSemantics(find.byKey(const ValueKey('nav_explain')))
+            .flagsCollection
+            .isSelected,
+        Tristate.isTrue,
+      );
+      expect(find.byKey(const ValueKey('explain_fresh_card')), findsOneWidget);
+
+      // Re-tapping the already-selected tab via owning SemanticsOwner keeps state stable.
+      final explainNodeAgain =
+          tester.getSemantics(find.byKey(const ValueKey('nav_explain')));
+      explainNodeAgain.owner!.performAction(
+        explainNodeAgain.id,
+        SemanticsAction.tap,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getSemantics(find.byKey(const ValueKey('nav_explain')))
+            .flagsCollection
+            .isSelected,
+        Tristate.isTrue,
+      );
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  testWidgets('What-If UI shows discrete ints, propagates baseline chol edits & renders negative FA percentage points LTR',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(430, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    appLocaleNotifier.value = const Locale('en');
+    await tester.pumpWidget(HeartRiskApp(model: model));
+    await tester.pumpAndSettle();
+
+    // Load Low-risk preset (trestbps=118, chol=195)
+    await tester.tap(find.byKey(const ValueKey('preset_low_risk')));
+    await tester.pumpAndSettle();
+
+    // Open Explain tab and slide What-If trestbps to 140
+    await tester.tap(find.byKey(const ValueKey('nav_explain')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('slider_what_if_trestbps')),
+      300.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final bpSlider = tester.widget<Slider>(
+      find.byKey(const ValueKey('slider_what_if_trestbps')),
+    );
+    expect(bpSlider.divisions, 140); // 220 - 80 integer steps
+    bpSlider.onChanged!(140.0);
+    await tester.pumpAndSettle();
+
+    // Switch back to Assess, change baseline chol to 300, return to Explain
+    await tester.tap(find.byKey(const ValueKey('nav_assess')));
+    await tester.pumpAndSettle();
+    final cholField = find.byKey(const ValueKey('field_chol'));
+    await tester.scrollUntilVisible(
+      cholField,
+      250.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(cholField, '300');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('nav_explain')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('explain_what_if_card')),
+      300.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final expectedSim = model.predict({
+      ...kClinicalPresets.first.inputs,
+      'trestbps': 140.0,
+      'chol': 300.0,
+    });
+    expect(
+      tester.widget<Slider>(find.byKey(const ValueKey('slider_what_if_trestbps'))).value,
+      140.0,
+    );
+    expect(
+      tester.widget<Slider>(find.byKey(const ValueKey('slider_what_if_chol'))).value,
+      300.0,
+    );
+    expect(
+      find.text('${(expectedSim.probability * 100).toStringAsFixed(1)}%'),
+      findsWidgets,
+    );
+    expect(find.byKey(const ValueKey('what_if_models_summary')), findsOneWidget);
+
+    // Mask invasive manually -> shows mode-diff note
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('label_what_if_invasive')),
+      220.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const ValueKey('label_what_if_invasive')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('what_if_mode_diff_note')), findsOneWidget);
+
+    // Reset What-If, switch to FA with High-Risk Full -> lower BP gives negative delta in FA LTR
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('btn_what_if_reset')),
+      -200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const ValueKey('btn_what_if_reset')));
+    await tester.pumpAndSettle();
+
+    appLocaleNotifier.value = const Locale('fa');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav_assess')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('btn_clear_profile')),
+      -260.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await Scrollable.ensureVisible(
+      tester.element(find.byKey(const ValueKey('btn_clear_profile'))),
+      alignment: 0.35,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('btn_clear_profile')));
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(
+      tester.element(find.byKey(const ValueKey('preset_deck'))),
+      alignment: 0.35,
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.descendant(
+        of: find.byKey(const ValueKey('preset_deck')),
+        matching: find.byType(Scrollable),
+      ),
+      const Offset(320.0, 0), // RTL Persian scrolls toward +dx for downstream presets
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('preset_high_risk_full')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('nav_explain')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('slider_what_if_trestbps')),
+      300.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    tester
+        .widget<Slider>(find.byKey(const ValueKey('slider_what_if_oldpeak')))
+        .onChanged!(0.0);
+    await tester.pumpAndSettle();
+    final deltaText = tester.widget<Text>(
+      find.byKey(const ValueKey('what_if_delta_value')),
+    );
+    expect(deltaText.data, startsWith('-'));
+    expect(
+      Directionality.of(tester.element(find.byKey(const ValueKey('what_if_delta_value')))),
+      TextDirection.ltr,
+    );
+    expect(find.text('واحد درصد'), findsOneWidget);
+  });
+
+  testWidgets('Lab & Info renders optional-metadata fallback cleanly for minimal model spec',
+      (tester) async {
+    final raw = jsonDecode(File('assets/model.json').readAsStringSync())
+        as Map<String, dynamic>;
+    raw.remove('metadata');
+    for (final m in (raw['models'] as Map).values) {
+      (m as Map).remove('metadata');
+    }
+    final minModel = HeartModel.fromJson(raw);
+
+    await tester.binding.setSurfaceSize(const Size(430, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(HeartRiskApp(model: minModel, initialTab: 2));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('lab_optional_meta_missing')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lab_external_card')), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

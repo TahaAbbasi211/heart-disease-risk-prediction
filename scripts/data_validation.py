@@ -10,8 +10,10 @@ import csv
 import hashlib
 import io
 import math
+import os
 from pathlib import Path
 import sys
+import tempfile
 from typing import Any
 import urllib.request
 import zipfile
@@ -27,7 +29,13 @@ if str(NOTEBOOKS_DIR) not in sys.path:
     sys.path.insert(0, str(NOTEBOOKS_DIR))
 
 from common import CAT_COLS_NON_INVASIVE, NUM_COLS  # noqa: E402
-from heart_risk.presets import CATEGORICAL_CODES, NUMERIC_BOUNDS  # noqa: E402
+from heart_risk.presets import CATEGORICAL_CODES, INTEGER_NUMERIC_COLS, NUMERIC_BOUNDS  # noqa: E402
+from scripts.ml_common import (  # noqa: E402
+    normalize_text_newlines,
+    sha256_file,
+    sha256_text_bytes_normalized,
+    sha256_text_file_normalized,
+)
 
 RAW_COLS: list[str] = [
     "age",
@@ -50,12 +58,103 @@ VALID_NUM_VALUES: frozenset[int] = frozenset({0, 1, 2, 3, 4})
 
 UCI_PRIMARY_BASE = "https://archive.ics.uci.edu/ml/machine-learning-databases/heart-disease"
 UCI_DATASET_45_ZIP_URL = "https://archive.ics.uci.edu/static/public/45/heart+disease.zip"
+UCI_DATASET_URL = "https://archive.ics.uci.edu/dataset/45/heart+disease"
+UCI_DATASET_DOI = "10.24432/C52P4X"
+UCI_MANIFEST_VERSION = 1
+
+UCI_OFFICIAL_MANIFEST: dict[str, dict[str, Any]] = {
+    "processed.cleveland.data": {
+        "cohort_key": "cleveland",
+        "center": "Cleveland Clinic Foundation",
+        "source": UCI_DATASET_URL,
+        "doi": UCI_DATASET_DOI,
+        "n_rows": 303,
+        "normalized_sha256": "a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8",
+    },
+    "processed.hungarian.data": {
+        "cohort_key": "hungarian",
+        "center": "Hungarian Institute of Cardiology, Budapest",
+        "source": UCI_DATASET_URL,
+        "doi": UCI_DATASET_DOI,
+        "n_rows": 294,
+        "normalized_sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796",
+    },
+    "processed.switzerland.data": {
+        "cohort_key": "switzerland",
+        "center": "University Hospital, Zurich, Switzerland",
+        "source": UCI_DATASET_URL,
+        "doi": UCI_DATASET_DOI,
+        "n_rows": 123,
+        "normalized_sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314",
+    },
+    "processed.va.data": {
+        "cohort_key": "va",
+        "center": "V.A. Medical Center, Long Beach, CA",
+        "source": UCI_DATASET_URL,
+        "doi": UCI_DATASET_DOI,
+        "n_rows": 200,
+        "normalized_sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f",
+    },
+}
 
 _HTML_MARKERS = ("<!doctype", "<html", "<head", "<body", "<script", "<title")
 
 
 class DataValidationError(ValueError):
     """Raised when a UCI Heart Disease payload or local file fails integrity checks."""
+
+
+def official_external_cohorts_provenance() -> dict[str, dict[str, Any]]:
+    """Return canonical expected provenance entries for the 3 external UCI cohorts."""
+    out: dict[str, dict[str, Any]] = {}
+    for fname, entry in UCI_OFFICIAL_MANIFEST.items():
+        ck = str(entry["cohort_key"])
+        if ck == "cleveland":
+            continue
+        out[ck] = {
+            "filename": fname,
+            "n_rows": int(entry["n_rows"]),
+            "normalized_sha256": str(entry["normalized_sha256"]),
+        }
+    return out
+
+
+def verify_official_uci_identity(
+    filename: str,
+    data_bytes: bytes,
+    n_rows: int,
+) -> dict[str, Any]:
+    """Verify exact official UCI Heart Disease (#45) filename, row count & LF-normalized SHA-256."""
+    entry = UCI_OFFICIAL_MANIFEST.get(filename)
+    if entry is None:
+        raise DataValidationError(
+            f"{filename}: unrecognized dataset filename; expected one of "
+            f"{sorted(UCI_OFFICIAL_MANIFEST.keys())} (manifest v{UCI_MANIFEST_VERSION})."
+        )
+    expected_rows = int(entry["n_rows"])
+    expected_sha = str(entry["normalized_sha256"])
+    actual_sha = sha256_text_bytes_normalized(data_bytes)
+    if int(n_rows) != expected_rows:
+        raise DataValidationError(
+            f"{filename}: row count {n_rows} != expected {expected_rows} for official "
+            f"UCI {entry['center']} cohort (normalized_sha256={actual_sha})."
+        )
+    if actual_sha != expected_sha:
+        raise DataValidationError(
+            f"{filename}: normalized SHA-256 mismatch ({actual_sha} != expected {expected_sha}) "
+            f"against official UCI Dataset #45 manifest v{UCI_MANIFEST_VERSION}."
+        )
+    return {
+        "manifest_version": UCI_MANIFEST_VERSION,
+        "cohort_key": entry["cohort_key"],
+        "center": entry["center"],
+        "source": entry["source"],
+        "doi": entry["doi"],
+        "expected_n_rows": expected_rows,
+        "expected_normalized_sha256": expected_sha,
+        "actual_normalized_sha256": actual_sha,
+        "verified_official_identity": True,
+    }
 
 
 def _is_integer_value(val: float) -> bool:
@@ -135,7 +234,8 @@ def load_and_audit_uci_raw(
     else:
         data_bytes = bytes(source)
 
-    sha256 = hashlib.sha256(data_bytes).hexdigest()
+    raw_sha256 = hashlib.sha256(data_bytes).hexdigest()
+    normalized_sha256 = sha256_text_bytes_normalized(data_bytes)
     parsed_rows = validate_raw_uci_bytes(data_bytes, source_name)
     normalized_text = "\n".join(",".join(c.strip() for c in r) for r in parsed_rows)
     df = pd.read_csv(
@@ -180,7 +280,9 @@ def load_and_audit_uci_raw(
     audit: dict[str, Any] = {
         "source_name": source_name,
         "origin": origin,
-        "sha256": sha256,
+        "sha256": normalized_sha256,
+        "normalized_sha256": normalized_sha256,
+        "raw_sha256": raw_sha256,
         "n_rows": int(len(df)),
         "n_raw_cols": int(len(RAW_COLS)),
         "columns": list(RAW_COLS),
@@ -214,9 +316,19 @@ def build_cleveland_heart_df(
 def verify_cleveland_reproduction(
     raw_path: Path,
     heart_csv_path: Path,
+    *,
+    verify_official: bool = True,
 ) -> dict[str, Any]:
     """Verify data/heart.csv matches validated reproduction of processed.cleveland.data."""
+    raw_bytes = raw_path.read_bytes()
     repro_df, raw_audit = build_cleveland_heart_df(raw_path)
+    if verify_official:
+        official_info = verify_official_uci_identity(
+            "processed.cleveland.data", raw_bytes, int(raw_audit["n_rows"])
+        )
+    else:
+        official_info = {"verified_official_identity": False, "custom_or_fixture_mode": True}
+
     csv_df = pd.read_csv(heart_csv_path)
 
     exact_columns = list(repro_df.columns) == list(csv_df.columns)
@@ -233,7 +345,12 @@ def verify_cleveland_reproduction(
             valid = ~repro_na
             if valid.any():
                 diff = float(
-                    np.max(np.abs(repro_df.loc[valid, col].to_numpy(dtype=float) - csv_df.loc[valid, col].to_numpy(dtype=float)))
+                    np.max(
+                        np.abs(
+                            repro_df.loc[valid, col].to_numpy(dtype=float)
+                            - csv_df.loc[valid, col].to_numpy(dtype=float)
+                        )
+                    )
                 )
                 max_abs_diff = max(max_abs_diff, diff)
     else:
@@ -248,7 +365,9 @@ def verify_cleveland_reproduction(
 
     return {
         **raw_audit,
-        "heart_csv_sha256": hashlib.sha256(heart_csv_path.read_bytes()).hexdigest(),
+        "official_identity": official_info,
+        "heart_csv_sha256": sha256_text_file_normalized(heart_csv_path),
+        "heart_csv_raw_sha256": sha256_file(heart_csv_path),
         "reproduces_heart_csv_exact": True,
         "max_abs_diff_vs_heart_csv": max_abs_diff,
     }
@@ -264,20 +383,55 @@ def _extract_member_from_uci_zip(zip_bytes: bytes, target_filename: str) -> byte
     )
 
 
+def _atomic_write_text_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    normalized = normalize_text_newlines(data)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            fh.write(normalized)
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
 def fetch_or_load_uci_cohort(
     filename: str,
     cache_dir: Path,
     *,
     offline: bool = False,
+    verify_official: bool = True,
+    force_refresh: bool = False,
 ) -> tuple[pd.DataFrame, Path, dict[str, Any]]:
-    """Load cached UCI file or download via primary/zip fallback with identical validation."""
+    """Load cached UCI file or download via primary/zip fallback with structure & official identity verification."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path = cache_dir / filename
 
-    if cache_path.exists() and cache_path.stat().st_size > 0:
+    if not force_refresh and cache_path.exists() and cache_path.stat().st_size > 0:
+        data_bytes = cache_path.read_bytes()
         df, audit = load_and_audit_uci_raw(
-            cache_path, filename, origin="cached_local"
+            data_bytes, filename, origin="cached_local"
         )
+        if verify_official:
+            audit["official_identity"] = verify_official_uci_identity(
+                filename, data_bytes, int(audit["n_rows"])
+            )
+        else:
+            audit["official_identity"] = {
+                "verified_official_identity": False,
+                "custom_or_fixture_mode": True,
+            }
         return df, cache_path, audit
 
     if offline:
@@ -292,7 +446,9 @@ def fetch_or_load_uci_cohort(
     try:
         with urllib.request.urlopen(primary_url, timeout=20) as resp:
             candidate = resp.read()
-        validate_raw_uci_bytes(candidate, f"{filename} (primary)")
+        parsed = validate_raw_uci_bytes(candidate, f"{filename} (primary)")
+        if verify_official:
+            verify_official_uci_identity(filename, candidate, len(parsed))
         raw_bytes = candidate
         origin = "downloaded_uci_ml"
     except Exception as exc:  # noqa: BLE001
@@ -303,7 +459,9 @@ def fetch_or_load_uci_cohort(
             with urllib.request.urlopen(UCI_DATASET_45_ZIP_URL, timeout=30) as resp:
                 zip_bytes = resp.read()
             candidate = _extract_member_from_uci_zip(zip_bytes, filename)
-            validate_raw_uci_bytes(candidate, f"{filename} (dataset45_zip)")
+            parsed = validate_raw_uci_bytes(candidate, f"{filename} (dataset45_zip)")
+            if verify_official:
+                verify_official_uci_identity(filename, candidate, len(parsed))
             raw_bytes = candidate
             origin = "downloaded_uci_zip_45"
         except Exception as zip_exc:
@@ -313,7 +471,16 @@ def fetch_or_load_uci_cohort(
             ) from zip_exc
 
     df, audit = load_and_audit_uci_raw(raw_bytes, filename, origin=origin)
-    cache_path.write_bytes(raw_bytes)
+    if verify_official:
+        audit["official_identity"] = verify_official_uci_identity(
+            filename, raw_bytes, int(audit["n_rows"])
+        )
+    else:
+        audit["official_identity"] = {
+            "verified_official_identity": False,
+            "custom_or_fixture_mode": True,
+        }
+    _atomic_write_text_bytes(cache_path, raw_bytes)
     return df, cache_path, audit
 
 
@@ -342,12 +509,18 @@ def compute_form_coverage_audit(
 
     bounds_ok = pd.Series(True, index=df_raw.index)
     oob_by_col: dict[str, int] = {}
+    non_int_by_col: dict[str, int] = {}
     for col in NUM_COLS:
         lo, hi = NUMERIC_BOUNDS[col]
         bad = X_clean[col].notna() & ((X_clean[col] < lo) | (X_clean[col] > hi))
         if bad.any():
             oob_by_col[col] = int(bad.sum())
         bounds_ok &= ~bad
+        if col in INTEGER_NUMERIC_COLS:
+            bad_int = X_clean[col].notna() & ((X_clean[col] - X_clean[col].round()).abs() > 1e-12)
+            if bad_int.any():
+                non_int_by_col[col] = int(bad_int.sum())
+            bounds_ok &= ~bad_int
 
     cat_ok = pd.Series(True, index=df_raw.index)
     bad_cat_by_col: dict[str, int] = {}
@@ -408,6 +581,7 @@ def compute_form_coverage_audit(
             "any_missing_core_11_after_zero_clean": int(has_missing_11.sum()),
             "any_out_of_bounds_or_invalid_cat": int(has_invalid_11.sum()),
             "out_of_bounds_by_col": oob_by_col,
+            "non_integer_by_col": non_int_by_col,
             "invalid_cat_by_col": bad_cat_by_col,
             "missing_by_col_after_zero_clean": {
                 col: int(X_clean[col].isna().sum()) for col in CORE_11_COLS

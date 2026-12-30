@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ import sklearn
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.experimental import enable_iterative_imputer  # noqa: F401
 from sklearn.impute import IterativeImputer, SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -52,20 +54,32 @@ from common import (  # noqa: E402
     build_preprocess,
     load_split,
 )
-from heart_risk.presets import CLINICAL_PRESETS, DEFAULT_INPUTS  # noqa: E402
+from heart_risk.engine import HeartRiskEngine  # noqa: E402
+from heart_risk.presets import (  # noqa: E402
+    CLINICAL_PRESETS,
+    DEFAULT_INPUTS,
+    DEFAULT_LOW_MAX,
+    DEFAULT_MODERATE_MAX,
+)
 from scripts.data_validation import (  # noqa: E402
     CORE_11_COLS,
     compute_form_coverage_audit,
     fetch_or_load_uci_cohort,
+    official_external_cohorts_provenance,
     verify_cleveland_reproduction,
 )
 from scripts.ml_common import (  # noqa: E402
+    BOOTSTRAP_RESAMPLES,
+    BOOTSTRAP_SEED,
     C_GRID,
     N_ECE_BINS,
     RANDOM_STATE,
     build_provenance_record,
     compute_ece_with_bins,
+    compute_report_content_sha256,
+    extract_mode_spec,
     make_logreg_pipeline,
+    write_text_lf,
 )
 
 DATA_CSV = ROOT / "data" / "heart.csv"
@@ -102,9 +116,129 @@ ECE_DEFINITION = (
     "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; "
     "bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N."
 )
-BOOTSTRAP_RESAMPLES = 2000
-BOOTSTRAP_SEED = 42
 DCA_CUTOFFS: tuple[float, ...] = (0.20, 0.35, 0.50, 0.65)
+
+
+def evaluate_test61_auto_route(
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    pipe_lr_full: Pipeline,
+    pipe_lr_ni: Pipeline,
+) -> dict[str, Any]:
+    """Evaluate the real interactive mode='auto' path on held-out test_61 without silent core-11 imputation."""
+    all_cols = list(NUM_COLS) + list(CAT_COLS_FULL)
+    in_memory_engine = HeartRiskEngine(
+        {
+            "schema_version": 2,
+            "format": "heart-risk-linear-formula/2",
+            "positive_class": 1,
+            "positive_class_label": "disease",
+            "default_mode": "full_13",
+            "risk_bands": {
+                "low_max": float(DEFAULT_LOW_MAX),
+                "moderate_max": float(DEFAULT_MODERATE_MAX),
+            },
+            "models": {
+                "full_13": extract_mode_spec("full_13", CAT_COLS_FULL, pipe_lr_full),
+                "non_invasive_11": extract_mode_spec("non_invasive_11", CAT_COLS_NON_INVASIVE, pipe_lr_ni),
+            },
+        }
+    )
+
+    routed_positions: list[int] = []
+    routed_modes: list[str] = []
+    auto_probs: list[float] = []
+    y_routed: list[int] = []
+    reason_counts = {
+        "both_ca_and_thal_observed": 0,
+        "ca_missing_only": 0,
+        "thal_missing_only": 0,
+        "both_ca_and_thal_missing": 0,
+    }
+    excluded_rows: list[int] = []
+    missing_core_by_col: dict[str, int] = {c: 0 for c in CORE_11_COLS}
+
+    for pos, (row_idx, row) in enumerate(X_test.iterrows()):
+        payload: dict[str, float | None] = {
+            col: (None if pd.isna(row[col]) else float(row[col])) for col in all_cols
+        }
+        missing_core = [c for c in CORE_11_COLS if payload.get(c) is None]
+        if missing_core:
+            excluded_rows.append(int(row_idx))
+            for col in missing_core:
+                missing_core_by_col[col] += 1
+            continue
+
+        pred = in_memory_engine.predict(payload, mode="auto", validate=True)
+        routed_positions.append(pos)
+        routed_modes.append(pred.mode)
+        auto_probs.append(float(pred.probability))
+        y_routed.append(int(y_test.iloc[pos]))
+
+        ca_miss = payload["ca"] is None
+        thal_miss = payload["thal"] is None
+        if not ca_miss and not thal_miss:
+            reason_counts["both_ca_and_thal_observed"] += 1
+        elif ca_miss and thal_miss:
+            reason_counts["both_ca_and_thal_missing"] += 1
+        elif ca_miss:
+            reason_counts["ca_missing_only"] += 1
+        else:
+            reason_counts["thal_missing_only"] += 1
+
+    n_total = int(len(X_test))
+    n_routed = int(len(routed_positions))
+    n_excluded = int(len(excluded_rows))
+    y_routed_arr = np.asarray(y_routed, dtype=int)
+    p_auto_arr = np.asarray(auto_probs, dtype=float)
+    eval_auto = evaluate_predictions(y_routed_arr, p_auto_arr, run_bootstrap=n_routed >= 10)
+
+    stratified_comparison: dict[str, Any] = {}
+    if n_routed > 0:
+        X_routed = X_test.iloc[routed_positions]
+        p_full_all = pipe_lr_full.predict_proba(X_routed)[:, 1]
+        p_ni_all = pipe_lr_ni.predict_proba(X_routed)[:, 1]
+        modes_arr = np.asarray(routed_modes)
+        subsets = [
+            ("invasive_observed", modes_arr == "full_13"),
+            ("invasive_missing", modes_arr == "non_invasive_11"),
+            ("all_routed", np.ones(n_routed, dtype=bool)),
+        ]
+        for sname, mask in subsets:
+            n_sub = int(mask.sum())
+            y_sub = y_routed_arr[mask]
+            run_boot = n_sub >= 10
+            stratified_comparison[sname] = {
+                "n": n_sub,
+                "auto_route": evaluate_predictions(y_sub, p_auto_arr[mask], run_bootstrap=run_boot),
+                "standalone_full_13_pipeline": evaluate_predictions(
+                    y_sub, p_full_all[mask], run_bootstrap=run_boot
+                ),
+                "standalone_non_invasive_11_pipeline": evaluate_predictions(
+                    y_sub, p_ni_all[mask], run_bootstrap=run_boot
+                ),
+            }
+
+    return {
+        "n_total": n_total,
+        "n_routed": n_routed,
+        "n_excluded_missing_core_11": n_excluded,
+        "coverage_pct": float(100.0 * n_routed / n_total) if n_total > 0 else None,
+        "excluded_row_indices": excluded_rows,
+        "missing_core_11_by_col": missing_core_by_col,
+        "route_counts": {
+            "full_13": int(sum(1 for m in routed_modes if m == "full_13")),
+            "non_invasive_11": int(sum(1 for m in routed_modes if m == "non_invasive_11")),
+        },
+        "route_reasons": reason_counts,
+        "evaluation": eval_auto,
+        "stratified_comparison": stratified_comparison,
+        "interpretation_note": (
+            "Interactive mode='auto' routing sanity check on held-out records using pipelines fit strictly on X_train (N=242), "
+            "excluding any row missing core-11 fields rather than silently imputing them. Only a tiny minority lacks ca/thal "
+            "(4/61 in test_61), so small differences vs standalone full_13 are sanity checks, not evidence of significant superiority."
+        ),
+    }
 
 
 def wilson_ci(
@@ -420,9 +554,9 @@ def summarize_nested_repeated_cv(
 
 
 def risk_band(p: float) -> str:
-    if p < 0.35:
+    if p < DEFAULT_LOW_MAX:
         return "low"
-    if p < 0.65:
+    if p < DEFAULT_MODERATE_MAX:
         return "moderate"
     return "high"
 
@@ -512,10 +646,15 @@ def summarize_custom_nested_cv(
 ) -> dict[str, Any]:
     """Run leakage-free single-process pre-transformed Nested 10x5 CV (no loky)."""
     splits = list(outer_cv.split(X, y))
-    fold_results = [
-        _eval_custom_outer_fold(idx, tr, va, X, y, builder_fn, builder_kwargs, param_grid)
-        for idx, (tr, va) in enumerate(splits)
-    ]
+    with warnings.catch_warnings(record=True) as caught_warn:
+        warnings.simplefilter("always", ConvergenceWarning)
+        fold_results = [
+            _eval_custom_outer_fold(idx, tr, va, X, y, builder_fn, builder_kwargs, param_grid)
+            for idx, (tr, va) in enumerate(splits)
+        ]
+    n_conv_warn = int(
+        sum(1 for w in caught_warn if issubclass(w.category, ConvergenceWarning))
+    )
 
     scores: dict[str, list[float]] = {
         "roc_auc": [r[2] for r in fold_results],
@@ -531,6 +670,7 @@ def summarize_custom_nested_cv(
     summary: dict[str, Any] = {
         "method": method_label,
         "n_folds_total": int(len(scores["roc_auc"])),
+        "n_convergence_warnings": n_conv_warn,
         "param_grid": param_grid,
         "selected_param_counts": param_counts,
         "fold_range_note": (
@@ -553,7 +693,7 @@ def compute_calibration_slope_and_citl(
     y_true: np.ndarray,
     y_prob: np.ndarray,
 ) -> dict[str, Any]:
-    """Compute logistic calibration slope and Calibration-in-the-Large (CITL, slope=1)."""
+    """Compute logistic calibration slope and Calibration-in-the-Large (CITL, slope=1) with edge guards."""
     y_arr = np.asarray(y_true, dtype=int)
     p_arr = np.asarray(y_prob, dtype=float)
     n_total = int(len(y_arr))
@@ -567,13 +707,31 @@ def compute_calibration_slope_and_citl(
             "calibration_slope": None,
             "logistic_intercept": None,
             "citl_alpha_given_slope_1": None,
+            "n_clipped_extreme_probs": 0,
             "undefined_reason": "Empty cohort (n == 0).",
+        }
+
+    if len(p_arr) != n_total:
+        raise ValueError(f"y_true length ({n_total}) != y_prob length ({len(p_arr)}).")
+    if not (np.all(np.isfinite(p_arr)) and np.all((p_arr >= 0.0) & (p_arr <= 1.0))):
+        return {
+            "n": n_total,
+            "n_pos": int(y_arr.sum()),
+            "n_neg": int(n_total - y_arr.sum()),
+            "observed_prevalence": float(y_arr.mean()),
+            "mean_pred_prob": None,
+            "calibration_slope": None,
+            "logistic_intercept": None,
+            "citl_alpha_given_slope_1": None,
+            "n_clipped_extreme_probs": 0,
+            "undefined_reason": "Non-finite or out-of-[0,1] predicted probabilities.",
         }
 
     n_pos = int(y_arr.sum())
     n_neg = n_total - n_pos
     obs_prev = float(y_arr.mean())
     mean_pred = float(p_arr.mean())
+    n_clipped = int(((p_arr <= 0.0) | (p_arr >= 1.0)).sum())
     if len(np.unique(y_arr)) < 2:
         return {
             "n": n_total,
@@ -584,23 +742,76 @@ def compute_calibration_slope_and_citl(
             "calibration_slope": None,
             "logistic_intercept": None,
             "citl_alpha_given_slope_1": None,
+            "n_clipped_extreme_probs": n_clipped,
             "undefined_reason": "Single-class cohort (calibration slope and CITL logit undefined).",
         }
 
     p_clip = np.clip(p_arr, 1e-12, 1.0 - 1e-12)
     z = np.log(p_clip / (1.0 - p_clip))
-    cal_lr = LogisticRegression(penalty=None, max_iter=1000).fit(z.reshape(-1, 1), y_arr)
-    slope = float(cal_lr.coef_[0, 0])
-    log_int = float(cal_lr.intercept_[0])
 
     def _citl_obj(alpha: float) -> float:
         return float(expit(z + alpha).mean() - obs_prev)
 
     lo_val, hi_val = _citl_obj(-30.0), _citl_obj(30.0)
-    if lo_val * hi_val <= 0.0:
+    if math.isfinite(lo_val) and math.isfinite(hi_val) and lo_val * hi_val <= 0.0:
         citl_alpha: float | None = float(optimize.brentq(_citl_obj, -30.0, 30.0, xtol=1e-12))
     else:
         citl_alpha = None
+
+    if float(np.ptp(p_arr)) < 1e-12 or float(np.std(z)) < 1e-12:
+        return {
+            "n": n_total,
+            "n_pos": n_pos,
+            "n_neg": n_neg,
+            "observed_prevalence": obs_prev,
+            "mean_pred_prob": mean_pred,
+            "calibration_slope": None,
+            "logistic_intercept": None,
+            "citl_alpha_given_slope_1": citl_alpha,
+            "n_clipped_extreme_probs": n_clipped,
+            "undefined_reason": "Constant predicted probabilities (zero logit variance; logistic calibration slope is unidentifiable).",
+        }
+
+    z_neg = z[y_arr == 0]
+    z_pos = z[y_arr == 1]
+    if float(z_neg.max()) < float(z_pos.min()) or float(z_pos.max()) < float(z_neg.min()):
+        return {
+            "n": n_total,
+            "n_pos": n_pos,
+            "n_neg": n_neg,
+            "observed_prevalence": obs_prev,
+            "mean_pred_prob": mean_pred,
+            "calibration_slope": None,
+            "logistic_intercept": None,
+            "citl_alpha_given_slope_1": citl_alpha,
+            "n_clipped_extreme_probs": n_clipped,
+            "undefined_reason": "Unidentifiable logistic calibration fit (complete separation of classes along predicted logits).",
+        }
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ConvergenceWarning)
+        cal_lr = LogisticRegression(penalty=None, max_iter=1000).fit(z.reshape(-1, 1), y_arr)
+    has_conv_warn = any(issubclass(w.category, ConvergenceWarning) for w in caught)
+    slope = float(cal_lr.coef_[0, 0])
+    log_int = float(cal_lr.intercept_[0])
+    if (
+        has_conv_warn
+        or not (math.isfinite(slope) and math.isfinite(log_int))
+        or abs(slope) > 50.0
+        or abs(log_int) > 50.0
+    ):
+        return {
+            "n": n_total,
+            "n_pos": n_pos,
+            "n_neg": n_neg,
+            "observed_prevalence": obs_prev,
+            "mean_pred_prob": mean_pred,
+            "calibration_slope": None,
+            "logistic_intercept": None,
+            "citl_alpha_given_slope_1": citl_alpha,
+            "n_clipped_extreme_probs": n_clipped,
+            "undefined_reason": "Unidentifiable logistic calibration fit (complete/quasi-complete separation or non-convergence).",
+        }
 
     return {
         "n": n_total,
@@ -611,6 +822,7 @@ def compute_calibration_slope_and_citl(
         "calibration_slope": slope,
         "logistic_intercept": log_int,
         "citl_alpha_given_slope_1": citl_alpha,
+        "n_clipped_extreme_probs": n_clipped,
     }
 
 
@@ -620,13 +832,39 @@ def evaluate_prior_odds_recalibration(
     *,
     train_prevalence: float,
 ) -> dict[str, Any]:
-    """Quantify uncalibrated vs. prior-odds shifted vs. CITL recalibration."""
+    """In-sample descriptive decomposition of uncalibrated vs. prior-odds vs. CITL recalibration."""
     cal = compute_calibration_slope_and_citl(y_true, y_prob)
     y_arr = np.asarray(y_true, dtype=int)
     p_arr = np.asarray(y_prob, dtype=float)
-    if cal["calibration_slope"] is None or cal["citl_alpha_given_slope_1"] is None:
+    meta_tags = {
+        "evaluation_type": "in_sample_descriptive",
+        "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+        "evaluation_subset": "same_cohort_in_sample",
+        "is_independent_out_of_sample_validation": False,
+        "exported_to_app_model": False,
+        "methodology_note": (
+            "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's "
+            "outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation "
+            "and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift."
+        ),
+    }
+    if not (math.isfinite(float(train_prevalence)) and 0.0 < float(train_prevalence) < 1.0):
         return {
             **cal,
+            **meta_tags,
+            "train_prevalence": float(train_prevalence),
+            "delta_logit_prior_odds": None,
+            "uncalibrated": None,
+            "prior_odds_recalibrated": None,
+            "citl_recalibrated": None,
+            "ece_reduction_by_prior_odds": None,
+            "residual_citl_after_prior_shift": None,
+            "undefined_reason": cal.get("undefined_reason") or "train_prevalence must be strictly in (0, 1).",
+        }
+    if cal["citl_alpha_given_slope_1"] is None or cal["calibration_slope"] is None:
+        return {
+            **cal,
+            **meta_tags,
             "train_prevalence": float(train_prevalence),
             "delta_logit_prior_odds": None,
             "uncalibrated": None,
@@ -659,6 +897,7 @@ def evaluate_prior_odds_recalibration(
 
     return {
         **cal,
+        **meta_tags,
         "train_prevalence": float(train_prevalence),
         "delta_logit_prior_odds": delta_prior,
         "uncalibrated": uncal,
@@ -669,36 +908,219 @@ def evaluate_prior_odds_recalibration(
     }
 
 
+def evaluate_split_recalibration(
+    y_calib: np.ndarray,
+    p_calib: np.ndarray,
+    y_eval: np.ndarray,
+    p_eval: np.ndarray,
+    *,
+    train_prevalence: float,
+) -> dict[str, Any]:
+    """Fit prior-odds & CITL intercept shifts strictly on (y_calib, p_calib) and evaluate on (y_eval, p_eval)."""
+    y_cal = np.asarray(y_calib, dtype=int)
+    p_cal = np.asarray(p_calib, dtype=float)
+    y_ev = np.asarray(y_eval, dtype=int)
+    p_ev = np.asarray(p_eval, dtype=float)
+
+    if len(y_cal) == 0 or len(y_ev) == 0:
+        return {"ok": False, "undefined_reason": "Empty calibration or evaluation split."}
+    if not (np.all(np.isfinite(p_cal)) and np.all((p_cal >= 0.0) & (p_cal <= 1.0))):
+        return {"ok": False, "undefined_reason": "Non-finite or invalid calibration probabilities."}
+    if not (np.all(np.isfinite(p_ev)) and np.all((p_ev >= 0.0) & (p_ev <= 1.0))):
+        return {"ok": False, "undefined_reason": "Non-finite or invalid evaluation probabilities."}
+    if len(np.unique(y_cal)) < 2:
+        return {"ok": False, "undefined_reason": "Single-class calibration split (cannot estimate prevalence/CITL)."}
+    if not (math.isfinite(float(train_prevalence)) and 0.0 < float(train_prevalence) < 1.0):
+        return {"ok": False, "undefined_reason": "train_prevalence must be strictly in (0, 1)."}
+
+    cal_info = compute_calibration_slope_and_citl(y_cal, p_cal)
+    citl_alpha = cal_info.get("citl_alpha_given_slope_1")
+    if citl_alpha is None or not math.isfinite(float(citl_alpha)):
+        return {
+            "ok": False,
+            "undefined_reason": cal_info.get("undefined_reason") or "CITL intercept could not be solved on calibration split.",
+        }
+
+    cal_prev = float(y_cal.mean())
+    train_odds = float(train_prevalence) / (1.0 - float(train_prevalence))
+    cal_odds = cal_prev / (1.0 - cal_prev)
+    delta_prior = float(math.log(cal_odds / train_odds))
+
+    p_ev_clip = np.clip(p_ev, 1e-12, 1.0 - 1e-12)
+    z_ev = np.log(p_ev_clip / (1.0 - p_ev_clip))
+    p_prior = expit(z_ev + delta_prior)
+    p_citl = expit(z_ev + float(citl_alpha))
+
+    def _summ(probs: np.ndarray) -> dict[str, float]:
+        ece_v, _ = compute_ece_with_bins(y_ev, probs, n_bins=N_ECE_BINS)
+        return {
+            "mean_pred_prob": float(probs.mean()),
+            "brier": float(brier_score_loss(y_ev, probs)),
+            "ece_10bin": ece_v,
+            "log_loss": float(log_loss(y_ev, probs, labels=[0, 1])),
+        }
+
+    return {
+        "ok": True,
+        "n_calib": int(len(y_cal)),
+        "n_eval": int(len(y_ev)),
+        "calib_prevalence": cal_prev,
+        "delta_logit_prior_odds": delta_prior,
+        "citl_alpha_given_slope_1": float(citl_alpha),
+        "eval_probs_prior_odds": p_prior.tolist(),
+        "eval_probs_citl": p_citl.tolist(),
+        "uncalibrated": _summ(p_ev),
+        "prior_odds_recalibrated": _summ(p_prior),
+        "citl_recalibrated": _summ(p_citl),
+    }
+
+
+def evaluate_cross_fitted_recalibration(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    *,
+    train_prevalence: float,
+    n_splits: int = 5,
+    random_state: int = RANDOM_STATE,
+) -> dict[str, Any]:
+    """Within-cohort stratified cross-fitted intercept recalibration keeping the base linear model fixed."""
+    y_arr = np.asarray(y_true, dtype=int)
+    p_arr = np.asarray(y_prob, dtype=float)
+    n_total = int(len(y_arr))
+    n_pos = int(y_arr.sum()) if n_total > 0 else 0
+    n_neg = n_total - n_pos
+    base_meta = {
+        "n": n_total,
+        "n_pos": n_pos,
+        "n_neg": n_neg,
+        "observed_prevalence": float(y_arr.mean()) if n_total > 0 else None,
+        "train_prevalence": float(train_prevalence),
+        "evaluation_type": "within_center_cross_fitted",
+        "parameter_estimation_source": "target_center_training_folds_only",
+        "evaluation_subset": "target_center_held_out_folds",
+        "is_independent_new_center_validation": False,
+        "exported_to_app_model": False,
+        "methodology_note": (
+            "Stratified within-center cross-fitting holds the Cleveland base model fixed and estimates "
+            "prior-odds / CITL shifts strictly on each fold's calibration subset before evaluating on the "
+            "held-out subset. Still NOT independent validation on a brand-new unseen center, and NEVER exported to model.json."
+        ),
+    }
+
+    if n_total == 0:
+        return {**base_meta, "n_folds": 0, "uncalibrated": None, "prior_odds_cross_fitted": None, "citl_cross_fitted": None, "undefined_reason": "Empty cohort (n == 0)."}
+    if not (np.all(np.isfinite(p_arr)) and np.all((p_arr >= 0.0) & (p_arr <= 1.0))):
+        return {**base_meta, "n_folds": 0, "uncalibrated": None, "prior_odds_cross_fitted": None, "citl_cross_fitted": None, "undefined_reason": "Non-finite or out-of-[0,1] predicted probabilities."}
+    if len(np.unique(y_arr)) < 2:
+        return {**base_meta, "n_folds": 0, "uncalibrated": None, "prior_odds_cross_fitted": None, "citl_cross_fitted": None, "undefined_reason": "Single-class cohort (cross-fitted recalibration undefined)."}
+
+    k = min(int(n_splits), n_pos, n_neg)
+    if k < 2:
+        return {
+            **base_meta,
+            "n_folds": int(k),
+            "uncalibrated": None,
+            "prior_odds_cross_fitted": None,
+            "citl_cross_fitted": None,
+            "undefined_reason": f"Too few minority-class cases for >=2-fold stratified cross-fitting (n_pos={n_pos}, n_neg={n_neg}).",
+        }
+
+    skf = StratifiedKFold(n_splits=k, shuffle=True, random_state=int(random_state))
+    oof_prior = np.empty(n_total, dtype=float)
+    oof_citl = np.empty(n_total, dtype=float)
+    deltas_prior: list[float] = []
+    alphas_citl: list[float] = []
+
+    for tr_idx, va_idx in skf.split(np.zeros((n_total, 1)), y_arr):
+        split_res = evaluate_split_recalibration(
+            y_arr[tr_idx],
+            p_arr[tr_idx],
+            y_arr[va_idx],
+            p_arr[va_idx],
+            train_prevalence=train_prevalence,
+        )
+        if not split_res["ok"]:
+            return {
+                **base_meta,
+                "n_folds": int(k),
+                "uncalibrated": None,
+                "prior_odds_cross_fitted": None,
+                "citl_cross_fitted": None,
+                "undefined_reason": split_res["undefined_reason"],
+            }
+        oof_prior[va_idx] = np.asarray(split_res["eval_probs_prior_odds"], dtype=float)
+        oof_citl[va_idx] = np.asarray(split_res["eval_probs_citl"], dtype=float)
+        deltas_prior.append(float(split_res["delta_logit_prior_odds"]))
+        alphas_citl.append(float(split_res["citl_alpha_given_slope_1"]))
+
+    def _prob_summary(probs: np.ndarray) -> dict[str, float]:
+        ece_val, _ = compute_ece_with_bins(y_arr, probs, n_bins=N_ECE_BINS)
+        return {
+            "mean_pred_prob": float(probs.mean()),
+            "brier": float(brier_score_loss(y_arr, probs)),
+            "ece_10bin": ece_val,
+            "log_loss": float(log_loss(y_arr, probs, labels=[0, 1])),
+        }
+
+    uncal = _prob_summary(p_arr)
+    prior_cf = _prob_summary(oof_prior)
+    citl_cf = _prob_summary(oof_citl)
+    return {
+        **base_meta,
+        "n_folds": int(k),
+        "delta_logit_prior_odds_mean": float(np.mean(deltas_prior)),
+        "delta_logit_prior_odds_std": float(np.std(deltas_prior)),
+        "citl_alpha_mean": float(np.mean(alphas_citl)),
+        "citl_alpha_std": float(np.std(alphas_citl)),
+        "uncalibrated": uncal,
+        "prior_odds_cross_fitted": prior_cf,
+        "citl_cross_fitted": citl_cf,
+    }
+
+
 def compute_threshold_dca_curve(
     y_true: np.ndarray,
     y_prob: np.ndarray,
     cutoffs: tuple[float, ...] = DCA_CUTOFFS,
 ) -> dict[str, Any]:
-    """Evaluate classification ratios (Wilson 95% CIs) & DCA Net Benefit across cutoffs."""
+    """Evaluate classification ratios (Wilson 95% CIs) & DCA Net Benefit across strict (0, 1) cutoffs."""
+    for t in cutoffs:
+        if isinstance(t, bool) or not math.isfinite(float(t)) or not (0.0 < float(t) < 1.0):
+            raise ValueError(
+                f"DCA threshold cutoff {t!r} must be finite and strictly inside (0.0, 1.0)."
+            )
+
     y_arr = np.asarray(y_true, dtype=int)
     p_arr = np.asarray(y_prob, dtype=float)
     n_total = int(len(y_arr))
     if n_total == 0:
         return {
             "n": 0,
+            "n_pos": 0,
+            "n_neg": 0,
             "prevalence": None,
+            "single_class": None,
             "cutoffs": [],
             "undefined_reason": "Empty slice (n == 0).",
         }
 
+    n_pos = int(y_arr.sum())
+    n_neg = n_total - n_pos
     prev = float(y_arr.mean())
+    single_class = len(np.unique(y_arr)) < 2
     rows: list[dict[str, Any]] = []
     for t in cutoffs:
-        y_hat = (p_arr >= t).astype(int)
+        tf = float(t)
+        y_hat = (p_arr >= tf).astype(int)
         tn, fp, fn, tp = [int(v) for v in confusion_matrix(y_arr, y_hat, labels=[0, 1]).ravel()]
-        odds = float(t) / (1.0 - float(t))
+        odds = tf / (1.0 - tf)
         nb_model = float((tp / n_total) - (fp / n_total) * odds)
         nb_all = float(prev - (1.0 - prev) * odds)
         nb_none = 0.0
         nb_best_default = max(nb_all, nb_none)
         rows.append(
             {
-                "threshold": float(t),
+                "threshold": tf,
                 "confusion_matrix": {"tn": tn, "fp": fp, "fn": fn, "tp": tp},
                 "sensitivity": wilson_ci(tp, tp + fn),
                 "specificity": wilson_ci(tn, tn + fp),
@@ -710,13 +1132,17 @@ def compute_threshold_dca_curve(
                 "net_benefit_over_best_default": float(nb_model - nb_best_default),
             }
         )
-    return {
+    out: dict[str, Any] = {
         "n": n_total,
-        "n_pos": int(y_arr.sum()),
-        "n_neg": n_total - int(y_arr.sum()),
+        "n_pos": n_pos,
+        "n_neg": n_neg,
         "prevalence": prev,
+        "single_class": single_class,
         "cutoffs": rows,
     }
+    if single_class:
+        out["note"] = "Single-class slice; zero-denominator classification ratios reported as N/A."
+    return out
 
 
 def _clean_core11_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
@@ -729,20 +1155,30 @@ def _clean_core11_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 def run_loco_cv_4_centers(center_frames: dict[str, pd.DataFrame]) -> dict[str, Any]:
     """Leave-One-Center-Out (LOCO-CV) across all 4 cleaned UCI cohorts (non_invasive_11)."""
-    inner_cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    center_keys = ("cleveland", "hungarian", "switzerland", "va")
+    if set(center_frames.keys()) != set(center_keys):
+        raise ValueError(f"Expected 4 center frames {center_keys}, got {sorted(center_frames.keys())}.")
+
     cleaned: dict[str, tuple[pd.DataFrame, pd.Series]] = {
         k: _clean_core11_frame(df) for k, df in center_frames.items()
     }
+    total_rows = sum(len(cleaned[k][0]) for k in center_keys)
     centers_out: dict[str, Any] = {}
     aucs: list[float] = []
     briers: list[float] = []
     eces: list[float] = []
 
-    for held_key in ("cleveland", "hungarian", "switzerland", "va"):
-        train_keys = [k for k in ("cleveland", "hungarian", "switzerland", "va") if k != held_key]
+    for held_key in center_keys:
+        train_keys = [k for k in center_keys if k != held_key]
+        assert held_key not in train_keys
         X_tr = pd.concat([cleaned[k][0] for k in train_keys], ignore_index=True)
         y_tr = pd.concat([cleaned[k][1] for k in train_keys], ignore_index=True)
         X_te, y_te = cleaned[held_key]
+        assert len(X_tr) + len(X_te) == total_rows
+
+        min_tr_class = min(int((y_tr == 0).sum()), int((y_tr == 1).sum()))
+        n_cv = max(2, min(5, min_tr_class))
+        inner_cv = StratifiedKFold(n_splits=n_cv, shuffle=True, random_state=RANDOM_STATE)
 
         gs = GridSearchCV(
             make_logreg_pipeline(CAT_COLS_NON_INVASIVE, 1.0),
@@ -763,6 +1199,7 @@ def run_loco_cv_4_centers(center_frames: dict[str, pd.DataFrame]) -> dict[str, A
             "held_out_center": held_key,
             "train_centers": train_keys,
             "n_train": int(len(X_tr)),
+            "zero_overlap_verified": True,
             "train_prevalence": float(y_tr.mean()),
             "selected_c": best_c,
             "evaluation": eval_res,
@@ -780,12 +1217,16 @@ def run_loco_cv_4_centers(center_frames: dict[str, pd.DataFrame]) -> dict[str, A
         "c_grid": list(C_GRID),
         "centers": centers_out,
         "summary_across_4_centers": {
-            "mean_roc_auc": float(np.mean(aucs)),
-            "std_roc_auc": float(np.std(aucs)),
-            "mean_brier": float(np.mean(briers)),
-            "mean_ece_10bin": float(np.mean(eces)),
+            "mean_roc_auc": float(np.mean(aucs)) if aucs else None,
+            "std_roc_auc": float(np.std(aucs)) if aucs else None,
+            "min_roc_auc": float(np.min(aucs)) if aucs else None,
+            "max_roc_auc": float(np.max(aucs)) if aucs else None,
+            "mean_brier": float(np.mean(briers)) if briers else None,
+            "mean_ece_10bin": float(np.mean(eces)) if eces else None,
+            "switzerland_n_neg": int(centers_out["switzerland"]["evaluation"]["n_neg"]),
             "heterogeneity_note": (
-                "Held-out centers span prevalence 36.1% (Hungarian) to 93.5% (Switzerland); "
+                "Held-out centers span wide baseline prevalence and small minority counts (e.g. Switzerland has only "
+                f"{centers_out['switzerland']['evaluation']['n_neg']} negative patients); "
                 "cross-center averages summarize dispersion rather than a homogeneous population."
             ),
         },
@@ -942,15 +1383,18 @@ def evaluate_imputation_sensitivity(
                 "brier": ev["brier"],
                 "ece_10bin": ev["ece_10bin"],
             }
-            aucs.append(float(ev["roc_auc"]))
-            briers.append(float(ev["brier"]))
-            eces.append(float(ev["ece_10bin"]))
+            if ev["roc_auc"] is not None:
+                aucs.append(float(ev["roc_auc"]))
+            if ev["brier"] is not None:
+                briers.append(float(ev["brier"]))
+            if ev["ece_10bin"] is not None:
+                eces.append(float(ev["ece_10bin"]))
         loco_imputation[strat_key] = {
             "method": strat_label,
             "centers": per_center,
-            "mean_roc_auc": float(np.mean(aucs)),
-            "mean_brier": float(np.mean(briers)),
-            "mean_ece_10bin": float(np.mean(eces)),
+            "mean_roc_auc": float(np.mean(aucs)) if aucs else None,
+            "mean_brier": float(np.mean(briers)) if briers else None,
+            "mean_ece_10bin": float(np.mean(eces)) if eces else None,
         }
 
     return {
@@ -1301,6 +1745,9 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
     def _f3(val: float | None) -> str:
         return "N/A" if val is None else f"{val:.3f}"
 
+    def _fpct1(val: float | None) -> str:
+        return "N/A" if val is None else f"{val:.1%}"
+
     def _fmt_boot(val: float | None, boot_block: dict[str, Any] | None) -> str:
         if val is None:
             return "N/A"
@@ -1364,8 +1811,8 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
     add("## 2. Internal Cleveland Validation (`N=303`): Primary Nested `10×5` CV vs Fixed-`C` `10×5` CV")
     add("")
     add(
-        "**Primary Unbiased Internal Benchmark — Nested `10×5` Repeated Stratified CV:** Inside every one of the `50` outer training splits (`RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)`), "
-        "preprocessing (`median`/`mode` imputation, scaling, one-hot encoding) and inner 5-fold `GridSearchCV` selection of `C` were refitted independently without touching the outer fold.\n\n"
+        "**Primary Internal Generalization Benchmark — Nested `10×5` Repeated Stratified CV:** Inside every one of the `50` outer training splits (`RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)`), "
+        "preprocessing (`median`/`mode` imputation, scaling, one-hot encoding) and inner 5-fold `GridSearchCV` selection of `C` were refitted independently without touching the outer held-out fold.\n\n"
         "> **Interpretation Note on 50-Fold Intervals:** Brackets `[2.5%, 97.5%]` report empirical **fold dispersion** across 50 overlapping splits on `N=303`, **not** an independent confidence interval around population performance."
     )
     add("")
@@ -1373,8 +1820,11 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
     cv_rep = metrics["repeated_cv_10x5_all_303"]
 
     def _fmt_cv(block: dict[str, Any], metric_name: str) -> str:
-        d = block[metric_name]
-        return f"{d['mean']:.3f} ± {d['std']:.3f} [{d['fold_range_95'][0]:.3f}, {d['fold_range_95'][1]:.3f}]"
+        d = block.get(metric_name)
+        if not isinstance(d, dict) or d.get("mean") is None:
+            return "N/A"
+        rng = d.get("fold_range_95") or [None, None]
+        return f"{_f3(d['mean'])} ± {_f3(d['std'])} [{_f3(rng[0])}, {_f3(rng[1])}]"
 
     add("### 2a. Nested `10×5` CV (Primary Internal Comparison)")
     add("")
@@ -1425,12 +1875,16 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         ("logreg_non_invasive_11", "Logistic Regression (`non_invasive_11`)"),
     ]:
         r = t61[key]
-        b = r["bootstrap_ci"]
-        valid_s = f"`{b['n_bootstrap_valid_roc_auc']}` / `{b['n_bootstrap_valid_brier']}`"
+        b = r.get("bootstrap_ci") or {}
+        valid_s = (
+            f"`{b.get('n_bootstrap_valid_roc_auc', 0)}` / `{b.get('n_bootstrap_valid_brier', 0)}`"
+            if b
+            else "N/A"
+        )
         add(
-            f"| {label} | {valid_s} | {_fmt_boot(r['roc_auc'], b['roc_auc'])} | "
-            f"{_fmt_boot(r['average_precision'], b['average_precision'])} | "
-            f"{_fmt_boot(r['brier'], b['brier'])} | {_f4(r['ece_10bin'])} | {_f4(r['log_loss'])} |"
+            f"| {label} | {valid_s} | {_fmt_boot(r['roc_auc'], b.get('roc_auc'))} | "
+            f"{_fmt_boot(r['average_precision'], b.get('average_precision'))} | "
+            f"{_fmt_boot(r['brier'], b.get('brier'))} | {_f4(r['ece_10bin'])} | {_f4(r['log_loss'])} |"
         )
     add("")
 
@@ -1446,8 +1900,9 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         r = t61[key]
         cm = r["confusion_matrix"]
         th = r["threshold_0_5"]
+        cm_s = "N/A" if cm is None else f"`{cm['tn']} / {cm['fp']} / {cm['fn']} / {cm['tp']}`"
         add(
-            f"| {label} | `{cm['tn']} / {cm['fp']} / {cm['fn']} / {cm['tp']}` | "
+            f"| {label} | {cm_s} | "
             f"{_fmt_wilson(th['sensitivity'])} | {_fmt_wilson(th['specificity'])} | "
             f"{_fmt_wilson(th['ppv'])} | {_fmt_wilson(th['npv'])} |"
         )
@@ -1459,8 +1914,8 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
     add("")
     add("| Prob Bin | Full-13 Count | Full-13 Mean Pred | Full-13 Obs Freq | Non-Inv Count | Non-Inv Mean Pred | Non-Inv Obs Freq |")
     add("|---|---|---|---|---|---|---|")
-    rel_f = t61["logreg_full_13"]["reliability_10bin"]
-    rel_n = t61["logreg_non_invasive_11"]["reliability_10bin"]
+    rel_f = t61["logreg_full_13"]["reliability_10bin"] or []
+    rel_n = t61["logreg_non_invasive_11"]["reliability_10bin"] or []
     for rf_row, rn_row in zip(rel_f, rel_n):
         fp_s = "-" if rf_row["mean_pred_prob"] is None else f"{rf_row['mean_pred_prob']:.3f}"
         fo_s = "-" if rf_row["observed_freq"] is None else f"{rf_row['observed_freq']:.3f}"
@@ -1471,6 +1926,63 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
             f"{rn_row['count']} | {np_s} | {no_s} |"
         )
     add("")
+
+    auto_r = metrics.get("test_61_auto_route")
+    if auto_r:
+        ar_ev = auto_r["evaluation"]
+        ar_b = ar_ev.get("bootstrap_ci") or {}
+        ar_cm = ar_ev.get("confusion_matrix")
+        ar_th = ar_ev.get("threshold_0_5") or {}
+        rc = auto_r["route_counts"]
+        rr = auto_r["route_reasons"]
+        add("### 3d. Held-Out `test_61` Interactive `mode=\"auto\"` Routing Sanity Check")
+        add("")
+        add(
+            f"- **Routing Coverage & Counts:** `{auto_r['n_routed']}/{auto_r['n_total']}` rows complete across core-11 fields "
+            f"(`{auto_r['n_excluded_missing_core_11']}` excluded for missing core-11 — zero silent core-11 imputation). "
+            f"Routed paths: **`{rc['full_13']}`** -> `full_13` (`both observed: {rr['both_ca_and_thal_observed']}`), "
+            f"**`{rc['non_invasive_11']}`** -> `non_invasive_11` "
+            f"(`ca missing only: {rr['ca_missing_only']}`, `thal missing only: {rr['thal_missing_only']}`, `both missing: {rr['both_ca_and_thal_missing']}`)."
+        )
+        ar_cm_s = "N/A" if ar_cm is None else f"`{ar_cm['tn']} / {ar_cm['fp']} / {ar_cm['fn']} / {ar_cm['tp']}`"
+        add(
+            f"- **Overall Routed Metrics (`N={ar_ev['n']}`):** "
+            f"ROC-AUC = {_fmt_boot(ar_ev['roc_auc'], ar_b.get('roc_auc'))}, "
+            f"AP = {_fmt_boot(ar_ev['average_precision'], ar_b.get('average_precision'))}, "
+            f"Brier = {_fmt_boot(ar_ev['brier'], ar_b.get('brier'))}, "
+            f"10-Bin ECE = `{_f4(ar_ev['ece_10bin'])}`, Log-Loss = `{_f4(ar_ev['log_loss'])}`, "
+            f"CM (`TN/FP/FN/TP`) = {ar_cm_s}."
+        )
+        if ar_th:
+            add(
+                f"- **Threshold `@0.50` Wilson Ratios:** "
+                f"Sensitivity = {_fmt_wilson(ar_th['sensitivity'])}, "
+                f"Specificity = {_fmt_wilson(ar_th['specificity'])}, "
+                f"PPV = {_fmt_wilson(ar_th['ppv'])}, NPV = {_fmt_wilson(ar_th['npv'])}."
+            )
+        sc = auto_r.get("stratified_comparison") or {}
+        if sc:
+            add("")
+            add("| Subset | N | Auto ROC-AUC / Brier | Standalone `full_13` ROC-AUC / Brier | Standalone `non_invasive_11` ROC-AUC / Brier |")
+            add("|---|---|---|---|---|")
+            for sk, sl in (
+                ("invasive_observed", "Both `ca` & `thal` observed"),
+                ("invasive_missing", "`ca` or `thal` missing (redirected slice)"),
+                ("all_routed", "All core-11-complete rows"),
+            ):
+                blk = sc.get(sk)
+                if not blk:
+                    continue
+                ea = blk["auto_route"]
+                ef = blk["standalone_full_13_pipeline"]
+                en = blk["standalone_non_invasive_11_pipeline"]
+                add(
+                    f"| {sl} | {blk['n']} | `{_f4(ea['roc_auc'])}` / `{_f4(ea['brier'])}` | "
+                    f"`{_f4(ef['roc_auc'])}` / `{_f4(ef['brier'])}` | `{_f4(en['roc_auc'])}` / `{_f4(en['brier'])}` |"
+                )
+        add("")
+        add(f"> {auto_r['interpretation_note']}")
+        add("")
 
     sb = metrics["split_brain_rf_vs_logreg"]
     add("## 4. Split-Brain Discrepancy Analysis (`RandomForest` vs `LogisticRegression`)")
@@ -1589,11 +2101,14 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         c = ext["cohorts"][key]
         cov = c["coverage"]
         ex = cov["mutually_exclusive_exclusions"]
-        elig_prev = "N/A" if cov["eligible_prevalence"] is None else f"{cov['eligible_prevalence']:.3f}"
+        elig_prev = _f3(cov["eligible_prevalence"])
+        prev_s = _f3(cov["prevalence"])
+        pct_comp = "N/A" if cov["pct_complete_11"] is None else f"{cov['pct_complete_11']:.1f}%"
+        pct_elig = "N/A" if cov["pct_eligible_11"] is None else f"{cov['pct_eligible_11']:.1f}%"
         add(
-            f"| {c['label']} | {cov['n_total']} ({cov['n_pos']}+ / {cov['n_neg']}- / {cov['prevalence']:.3f}) | "
-            f"{cov['n_complete_11']} ({cov['pct_complete_11']:.1f}%) | "
-            f"{cov['n_eligible_11']}/{cov['n_total']} ({cov['pct_eligible_11']:.1f}% · {cov['eligible_n_pos']}+ / {cov['eligible_n_neg']}- · {elig_prev}) | "
+            f"| {c['label']} | {cov['n_total']} ({cov['n_pos']}+ / {cov['n_neg']}- / {prev_s}) | "
+            f"{cov['n_complete_11']} ({pct_comp}) | "
+            f"{cov['n_eligible_11']}/{cov['n_total']} ({pct_elig} · {cov['eligible_n_pos']}+ / {cov['eligible_n_neg']}- · {elig_prev}) | "
             f"{ex['missing_core_11_only']} | {ex['bounds_or_cat_only']} | {ex['both_missing_and_bounds_or_cat']} | "
             f"{c['chol_zero_count']} ({c['chol_zero_pct']:.1f}%) | {c['trestbps_zero_count']} ({c['trestbps_zero_pct']:.1f}%) |"
         )
@@ -1635,8 +2150,12 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
             ("form_eligible_11", "Form-Eligible (11/11 valid)"),
         ]:
             r = ext["results"][key][variant]
-            b = r["bootstrap_ci"]
-            valid_s = f"`{b['n_bootstrap_valid_roc_auc']}` / `{b['n_bootstrap_valid_brier']}`"
+            b = r.get("bootstrap_ci") or {}
+            valid_s = (
+                f"`{b.get('n_bootstrap_valid_roc_auc', 0)}` / `{b.get('n_bootstrap_valid_brier', 0)}`"
+                if b
+                else "N/A"
+            )
             pred_obs = (
                 "N/A (empty subset)"
                 if r["mean_pred_prob"] is None or r["prevalence"] is None
@@ -1644,8 +2163,8 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
             )
             add(
                 f"| {label} | {vlabel} | {r['n']} ({r['n_pos']}+ / {r['n_neg']}-) | {valid_s} | "
-                f"{_fmt_boot(r['roc_auc'], b['roc_auc'])} | {_fmt_boot(r['average_precision'], b['average_precision'])} | "
-                f"{_fmt_boot(r['brier'], b['brier'])} | {_f4(r['ece_10bin'])} | {_f4(r['log_loss'])} | {pred_obs} |"
+                f"{_fmt_boot(r['roc_auc'], b.get('roc_auc'))} | {_fmt_boot(r['average_precision'], b.get('average_precision'))} | "
+                f"{_fmt_boot(r['brier'], b.get('brier'))} | {_f4(r['ece_10bin'])} | {_f4(r['log_loss'])} | {pred_obs} |"
             )
     add("")
 
@@ -1676,11 +2195,8 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
     swz_prev = ext["cohorts"]["switzerland"]["prevalence"]
     swz_neg = ext["results"]["switzerland"]["impossible_zeros_as_nan"]["n_neg"]
     swz_pos = ext["results"]["switzerland"]["impossible_zeros_as_nan"]["n_pos"]
-    va_prev = ext["cohorts"]["va"]["prevalence"]
     cle_prev = metrics["dataset"]["cleveland_prevalence"]
     swz_mean_p = ext["results"]["switzerland"]["impossible_zeros_as_nan"]["mean_pred_prob"]
-    va_mean_p = ext["results"]["va"]["impossible_zeros_as_nan"]["mean_pred_prob"]
-    pool_raw_auc = ext["results"]["pooled_external"]["raw"]["roc_auc"]
     pool_cln_auc = ext["results"]["pooled_external"]["impossible_zeros_as_nan"]["roc_auc"]
     pool_elig_auc = ext["results"]["pooled_external"]["form_eligible_11"]["roc_auc"]
     pool_elig_n = ext["cohorts"]["pooled_external"]["coverage"]["n_eligible_11"]
@@ -1690,26 +2206,35 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
     add(
         f"- **Calibration vs. Ranking Discrimination in Switzerland (`N={swz_pos + swz_neg}`, `{swz_pos}+ / {swz_neg}-`):** "
         f"In Switzerland, ranking discrimination (`ROC-AUC = {_f4(swz_auc)}`, wide bootstrap CI due to having only **`{swz_neg}` negative patients**) is distinct from probability calibration: "
-        f"the uncalibrated mean model output is **`{swz_mean_p:.1%}`** whereas the observed positive label share is **`{swz_prev:.1%}`** (a gap exceeding 30 percentage points). "
-        f"Zero rows (`0/123`) qualify under `form_eligible_11` because `100%` record `chol = 0` (`-> NaN`), and `11` rows also carry negative `oldpeak`. Candidate contributors include severe referral base-rate shift (`{swz_prev:.1%}` vs Cleveland `{cle_prev:.1%}`), `100%` cholesterol missingness/imputation, potential site-specific measurement/coding differences, and applying Cleveland's prior intercept without local recalibration — **these observational findings do not isolate a single causal factor without targeted sensitivity experiments**.\n"
-        f"- **Small Negative-Class Sizes & Scarcity:** Small negative counts (`8` in Switzerland, `10` in VA `form_eligible_11`, `27` in Hungarian `form_eligible_11`, and empty `0/123` in Switzerland eligible) inflate confidence-interval widths on Specificity, NPV, and bootstrap ROC-AUC. Undefined cells (`0/0` or single-class/empty slices) are reported explicitly as `N/A`.\n"
-        f"- **Non-Causality of Coverage/Variant Differences & Pooling Limits:** Pooling three heterogeneous referral centers (`36.1%` Hungarian, `93.5%` Switzerland, `74.5%` VA) can artificially raise pooled ROC-AUC (`{pool_cln_auc:.4f}` cleaned vs `{hun_auc:.4f}` / `{_f4(swz_auc)}` / `{_f4(ext['results']['va']['impossible_zeros_as_nan']['roc_auc'])}`) via between-hospital prevalence separation. "
-        f"Likewise, restricting to `{pool_elig_n}/{pool_n}` form-eligible rows shifts pooled ROC-AUC from `{pool_cln_auc:.4f}` to `{_f4(pool_elig_auc)}` due to **differential hospital dropout and case-mix selection** (Switzerland drops out `0/123`; Hungarian loses mostly lower-risk missing-`slope` rows), **not** as a causal measure of imputation efficacy."
+        f"the uncalibrated mean model output is **`{_fpct1(swz_mean_p)}`** whereas the observed positive label share is **`{_fpct1(swz_prev)}`** (a gap exceeding 30 percentage points). "
+        f"Zero rows (`0/123`) qualify under `form_eligible_11` because `100%` record `chol = 0` (`-> NaN`), and `11` rows also carry negative `oldpeak`. Candidate contributors include severe referral base-rate shift (`{_fpct1(swz_prev)}` vs Cleveland `{_fpct1(cle_prev)}`), `100%` cholesterol missingness/imputation, potential site-specific measurement/coding differences, and applying Cleveland's prior intercept without local recalibration — **these observational findings do not isolate a single causal factor without targeted sensitivity experiments**.\n"
+        f"- **Small Negative-Class Sizes & Scarcity:** Small negative counts (`{swz_neg}` in Switzerland, `10` in VA `form_eligible_11`, `27` in Hungarian `form_eligible_11`, and empty `0/123` in Switzerland eligible) inflate confidence-interval widths on Specificity, NPV, and bootstrap ROC-AUC. Undefined cells (`0/0` or single-class/empty slices) are reported explicitly as `N/A`.\n"
+        f"- **Non-Causality of Coverage/Variant Differences & Pooling Limits:** Pooling three heterogeneous referral centers (`36.1%` Hungarian, `93.5%` Switzerland, `74.5%` VA) can artificially raise pooled ROC-AUC (`{_f4(pool_cln_auc)}` cleaned vs `{_f4(hun_auc)}` / `{_f4(swz_auc)}` / `{_f4(ext['results']['va']['impossible_zeros_as_nan']['roc_auc'])}`) via between-hospital prevalence separation. "
+        f"Likewise, restricting to `{pool_elig_n}/{pool_n}` form-eligible rows shifts pooled ROC-AUC from `{_f4(pool_cln_auc)}` to `{_f4(pool_elig_auc)}` due to **differential hospital dropout and case-mix selection** (Switzerland drops out `0/123`; Hungarian loses mostly lower-risk missing-`slope` rows), **not** as a causal measure of imputation efficacy."
     )
     add("")
 
     cal = metrics.get("calibration_diagnostics")
-    if cal:
-        add("## 8. Calibration Slope, CITL & Prior-Odds Recalibration Diagnostics")
+    cal_cf = metrics.get("calibration_diagnostics_cross_fitted")
+    if cal or cal_cf:
+        add("## 8. Calibration Slope, CITL & Intercept Recalibration Diagnostics")
         add("")
         add(
             "Decomposes probability miscalibration into **calibration slope**, **Calibration-in-the-Large (`CITL`, slope=1 intercept shift)**, "
             "and **analytic prior-odds intercept adjustment** (`delta_logit = log((p_target/(1-p_target)) / (p_train/(1-p_train)))`). "
-            "Intercept shifts preserve rank-ordering (`ROC-AUC` unchanged) while separating pure baseline prevalence shift from feature/site shift."
+            "Intercept shifts preserve rank-ordering (`ROC-AUC` unchanged); unchanged ranking never proves a single causal mechanism behind calibration drift."
         )
         add("")
-        add("| Slice | N (Prev) | Mean Pred | Slope | CITL alpha | Uncal ECE -> Prior-Odds ECE -> CITL ECE | Uncal Brier -> Prior-Odds Brier | Residual CITL after Prior Shift |")
-        add("|---|---|---|---|---|---|---|---|")
+    if cal:
+        add("### 8a. In-Sample Descriptive Decomposition (Labels Used In-Sample; NOT Independent Validation)")
+        add("")
+        add(
+            "> **In-Sample Descriptive Warning:** Parameters below (`delta_logit_prior_odds`, `CITL alpha`) use target outcome labels from the **same cohort** and evaluate on that same sample. "
+            "For example, Switzerland's descriptive ECE drop (`0.3044 -> 0.0286`) under prior-odds shift is **not** independent out-of-sample recalibration validation."
+        )
+        add("")
+        add("| Slice | Type | N (Prev) | Mean Pred | Slope | CITL alpha | Uncal ECE -> Prior-Odds ECE -> CITL ECE | Uncal Brier -> Prior-Odds Brier | Residual CITL after Prior Shift |")
+        add("|---|---|---|---|---|---|---|---|---|")
         ordered_cal = [
             ("test_61_full_13", "Cleveland `test_61` (`full_13`)"),
             ("test_61_non_invasive_11", "Cleveland `test_61` (`non_invasive_11`)"),
@@ -1726,17 +2251,59 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
             row = cal.get(key)
             if not row:
                 continue
+            eval_tag = row.get("evaluation_type", "in_sample_descriptive")
             if row.get("uncalibrated") is None:
-                add(f"| {label} | {row['n']} (`N/A`) | N/A | N/A | N/A | N/A ({row.get('undefined_reason', 'N/A')}) | N/A | N/A |")
+                add(f"| {label} | `{eval_tag}` | {row['n']} (`N/A`) | N/A | N/A | N/A | N/A ({row.get('undefined_reason', 'N/A')}) | N/A | N/A |")
                 continue
             u = row["uncalibrated"]
             pr = row["prior_odds_recalibrated"]
             ci = row["citl_recalibrated"]
+            citl_s = "N/A" if row["citl_alpha_given_slope_1"] is None else f"{row['citl_alpha_given_slope_1']:+.3f}"
+            res_s = "N/A" if row["residual_citl_after_prior_shift"] is None else f"{row['residual_citl_after_prior_shift']:+.3f}"
             add(
-                f"| {label} | {row['n']} (`{row['observed_prevalence']:.1%}`) | `{row['mean_pred_prob']:.3f}` | "
-                f"`{row['calibration_slope']:.3f}` | `{row['citl_alpha_given_slope_1']:+.3f}` | "
-                f"`{u['ece_10bin']:.4f}` -> `{pr['ece_10bin']:.4f}` -> `{ci['ece_10bin']:.4f}` | "
-                f"`{u['brier']:.4f}` -> `{pr['brier']:.4f}` | `{row['residual_citl_after_prior_shift']:+.3f}` |"
+                f"| {label} | `{eval_tag}` | {row['n']} (`{_fpct1(row['observed_prevalence'])}`) | `{_f3(row['mean_pred_prob'])}` | "
+                f"`{_f3(row['calibration_slope'])}` | `{citl_s}` | "
+                f"`{_f4(u['ece_10bin'])}` -> `{_f4(pr['ece_10bin'])}` -> `{_f4(ci['ece_10bin'])}` | "
+                f"`{_f4(u['brier'])}` -> `{_f4(pr['brier'])}` | `{res_s}` |"
+            )
+        add("")
+
+    if cal_cf:
+        add("### 8b. Within-Center Stratified Cross-Fitted Recalibration (Base Model Fixed; Never Exported to `model.json`)")
+        add("")
+        add(
+            "> **Within-Center Out-of-Fold Protocol:** Holding Cleveland's fitted weights completely fixed, each center is split via stratified `k`-fold CV (`k = min(5, n_pos, n_neg)`). "
+            "Prior-odds and CITL intercepts are estimated strictly inside training folds and evaluated out-of-fold on the held-out subset. "
+            "This measures overfitting of the intercept shift within a cohort, **is not independent validation on an unseen hospital**, and **zero recalibration parameters are transferred to app models**."
+        )
+        add("")
+        add("| Slice | Type (Folds) | N (Prev) | Mean Prior Shift | Uncal ECE -> CV Prior ECE -> CV CITL ECE | Uncal Brier -> CV Prior Brier -> CV CITL Brier |")
+        add("|---|---|---|---|---|---|")
+        ordered_cf = [
+            ("test_61_full_13", "Cleveland `test_61` (`full_13`)"),
+            ("test_61_non_invasive_11", "Cleveland `test_61` (`non_invasive_11`)"),
+            ("hungarian_cleaned", "Hungarian (Cleaned)"),
+            ("switzerland_cleaned", "Switzerland (Cleaned)"),
+            ("va_cleaned", "VA Long Beach (Cleaned)"),
+            ("pooled_external_cleaned", "Pooled External (Cleaned)"),
+        ]
+        for key, label in ordered_cf:
+            row = cal_cf.get(key)
+            if not row:
+                continue
+            etype = f"`{row.get('evaluation_type', 'within_center_cross_fitted')}` (`k={row.get('n_folds', 0)}`)"
+            if row.get("uncalibrated") is None:
+                add(f"| {label} | {etype} | {row['n']} (`{_fpct1(row.get('observed_prevalence'))}`) | N/A | N/A ({row.get('undefined_reason', 'N/A')}) | N/A |")
+                continue
+            u = row["uncalibrated"]
+            pr = row["prior_odds_cross_fitted"]
+            ci = row["citl_cross_fitted"]
+            d_mean = row.get("delta_logit_prior_odds_mean")
+            d_s = "N/A" if d_mean is None else f"{d_mean:+.3f}"
+            add(
+                f"| {label} | {etype} | {row['n']} (`{_fpct1(row.get('observed_prevalence'))}`) | `{d_s}` | "
+                f"`{_f4(u['ece_10bin'])}` -> `{_f4(pr['ece_10bin'])}` -> `{_f4(ci['ece_10bin'])}` | "
+                f"`{_f4(u['brier'])}` -> `{_f4(pr['brier'])}` -> `{_f4(ci['brier'])}` |"
             )
         add("")
 
@@ -1746,7 +2313,7 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         add("")
         add(
             "Reports operating characteristics with Wilson 95% score CIs and Decision Curve Analysis **Net Benefit** "
-            "(`TP/N - (FP/N) * (p_t / (1 - p_t))`) across exploratory cutoffs `{0.20, 0.35, 0.50, 0.65}` (educational benchmarking only; not clinical decision thresholds)."
+            "(`TP/N - (FP/N) * (p_t / (1 - p_t))`) across exploratory cutoffs `{0.20, 0.35, 0.50, 0.65}` (educational benchmarking only; **none of these cutoffs is a clinical treatment recommendation**)."
         )
         add("")
         add("| Cohort / Model | Cutoff | Sens (k/n) | Spec (k/n) | PPV | NPV | NB Model | NB Treat-All | NB vs Best Default |")
@@ -1762,7 +2329,11 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
             block = dca.get(key)
             if not block:
                 continue
-            for r in block["cutoffs"]:
+            cutoffs_list = block.get("cutoffs") or []
+            if not cutoffs_list:
+                add(f"| {label} | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A ({block.get('undefined_reason', 'empty')}) |")
+                continue
+            for r in cutoffs_list:
                 add(
                     f"| {label} | `{r['threshold']:.2f}` | "
                     f"{_f3(r['sensitivity']['estimate'])} (`{r['sensitivity']['numerator']}/{r['sensitivity']['denominator']}`) | "
@@ -1771,6 +2342,15 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
                     f"`{r['net_benefit_model']:+.3f}` | `{r['net_benefit_treat_all']:+.3f}` | "
                     f"`{r['net_benefit_over_best_default']:+.3f}` |"
                 )
+        swz_dca = dca.get("switzerland_cleaned")
+        if swz_dca and swz_dca.get("cutoffs"):
+            neg_nb = [f"{r['threshold']:.2f}: {r['net_benefit_over_best_default']:+.4f}" for r in swz_dca["cutoffs"]]
+            add("")
+            add(
+                f"> **High-Prevalence Utility Failure in Switzerland (Cleaned, `93.5%` positive):** "
+                f"Across all four exploratory cutoffs, uncalibrated `non_invasive_11` scores **below Treat-All** "
+                f"(`NB vs Best Default`: {', '.join(f'`{x}`' for x in neg_nb)}). At this extreme base-rate shift, the uncalibrated model harms net clinical utility compared with treating all patients."
+            )
         add("")
 
     loco = metrics.get("loco_cv_4_centers")
@@ -1778,7 +2358,7 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         add("## 10. Leave-One-Center-Out Cross-Validation (`LOCO-CV`, 4 UCI Hospitals)")
         add("")
         add(
-            "Each iteration trains `non_invasive_11` (cleaned `chol/trestbps=0 -> NaN`, inner 5-fold CV `C` selection) on 3 hospitals and tests on the held-out 4th center:"
+            "Each iteration trains `non_invasive_11` (cleaned `chol/trestbps=0 -> NaN`, inner 5-fold CV `C` selection on 3 training hospitals with zero target leakage) and evaluates on the held-out 4th center:"
         )
         add("")
         add("| Held-Out Center | Train N (Prev) | Selected `C` | Held-Out N (Prev) | ROC-AUC `[95% Boot CI]` | Brier | 10-Bin ECE | Slope / CITL |")
@@ -1787,25 +2367,31 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
             c = loco["centers"][ckey]
             ev = c["evaluation"]
             rc = c["recalibration"]
-            auc_s = _fmt_boot(ev["roc_auc"], ev["bootstrap_ci"]["roc_auc"])
-            slope_s = "N/A" if rc["calibration_slope"] is None else f"{rc['calibration_slope']:.3f} / {rc['citl_alpha_given_slope_1']:+.3f}"
+            boot = ev.get("bootstrap_ci") or {}
+            auc_s = _fmt_boot(ev["roc_auc"], boot.get("roc_auc"))
+            slope_s = (
+                "N/A"
+                if rc.get("calibration_slope") is None or rc.get("citl_alpha_given_slope_1") is None
+                else f"{rc['calibration_slope']:.3f} / {rc['citl_alpha_given_slope_1']:+.3f}"
+            )
             add(
-                f"| `{ckey}` | {c['n_train']} (`{c['train_prevalence']:.1%}`) | `{c['selected_c']}` | "
-                f"{ev['n']} (`{ev['prevalence']:.1%}`) | {auc_s} | {_f4(ev['brier'])} | {_f4(ev['ece_10bin'])} | `{slope_s}` |"
+                f"| `{ckey}` | {c['n_train']} (`{_fpct1(c.get('train_prevalence'))}`) | `{c['selected_c']}` | "
+                f"{ev['n']} (`{_fpct1(ev.get('prevalence'))}`) | {auc_s} | {_f4(ev['brier'])} | {_f4(ev['ece_10bin'])} | `{slope_s}` |"
             )
         add("")
         s4 = loco["summary_across_4_centers"]
         add(
-            f"Summary across 4 held-out centers: mean `ROC-AUC = {s4['mean_roc_auc']:.4f} ± {s4['std_roc_auc']:.4f}`, "
-            f"mean `Brier = {s4['mean_brier']:.4f}`, mean `ECE = {s4['mean_ece_10bin']:.4f}` ({s4['heterogeneity_note']})."
+            f"Summary across 4 held-out centers: mean `ROC-AUC = {_f4(s4['mean_roc_auc'])} ± {_f4(s4['std_roc_auc'])}` "
+            f"(range `[{_f4(s4.get('min_roc_auc'))}, {_f4(s4.get('max_roc_auc'))}]`), "
+            f"mean `Brier = {_f4(s4['mean_brier'])}`, mean `ECE = {_f4(s4['mean_ece_10bin'])}` ({s4['heterogeneity_note']})."
         )
         add("")
 
     imp_sens = metrics.get("imputation_sensitivity")
     if imp_sens:
-        add("## 11. Imputation Strategy Sensitivity (Cleveland Nested `10×5` CV, External & LOCO)")
+        add("## 11. Imputation Strategy Sensitivity (Offline Benchmark Only)")
         add("")
-        add(imp_sens["note"])
+        add(f"{imp_sens['note']} These offline experiments do not replace the deployed linear model in `model.json`.")
         add("")
         add("| Context | Strategy | ROC-AUC | Brier | ECE |")
         add("|---|---|---|---|---|")
@@ -1813,14 +2399,14 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
             sres = imp_sens["internal_nested_10x5_cleveland"]["full_13"][skey]
             add(
                 f"| Cleveland Nested `10×5` (`full_13`) | {sres['method']} | "
-                f"`{sres['roc_auc']['mean']:.4f} ± {sres['roc_auc']['std']:.4f}` | "
-                f"`{sres['brier']['mean']:.4f}` | `{sres['ece_10bin']['mean']:.4f}` |"
+                f"`{_f4(sres['roc_auc']['mean'])} ± {_f4(sres['roc_auc']['std'])}` | "
+                f"`{_f4(sres['brier']['mean'])}` | `{_f4(sres['ece_10bin']['mean'])}` |"
             )
         ni_base = imp_sens["internal_nested_10x5_cleveland"]["non_invasive_11"]["simple_median_mode"]
         add(
             f"| Cleveland Nested `10×5` (`non_invasive_11`) | {ni_base['method']} (0/303 missing) | "
-            f"`{ni_base['roc_auc']['mean']:.4f} ± {ni_base['roc_auc']['std']:.4f}` | "
-            f"`{ni_base['brier']['mean']:.4f}` | `{ni_base['ece_10bin']['mean']:.4f}` |"
+            f"`{_f4(ni_base['roc_auc']['mean'])} ± {_f4(ni_base['roc_auc']['std'])}` | "
+            f"`{_f4(ni_base['brier']['mean'])}` | `{_f4(ni_base['ece_10bin']['mean'])}` |"
         )
         for skey, eres in imp_sens["external_cleaned_fit_cleveland_train_242"].items():
             for ckey in ("hungarian", "switzerland", "va", "pooled_external"):
@@ -1832,33 +2418,33 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         for skey, lres in imp_sens["loco_4_centers"].items():
             add(
                 f"| 4-Center `LOCO-CV` Mean | {lres['method']} | "
-                f"`{lres['mean_roc_auc']:.4f}` | `{lres['mean_brier']:.4f}` | `{lres['mean_ece_10bin']:.4f}` |"
+                f"`{_f4(lres['mean_roc_auc'])}` | `{_f4(lres['mean_brier'])}` | `{_f4(lres['mean_ece_10bin'])}` |"
             )
         add("")
 
     comp = metrics.get("model_complexity_benchmark")
     if comp:
-        add("## 12. Interpretable Model Complexity Benchmark (Nested `10×5` CV, N=303)")
+        add("## 12. Interpretable Model Complexity Benchmark (Nested `10×5` CV, N=303; Offline Research Only)")
         add("")
         add(
-            "Compares production linear `LogisticRegression` (L2) against smooth quadratic splines (`SplineTransformer`) and sparse/elastic-net (`ElasticNet` via `saga`) inside the identical 50 outer splits:"
+            "Compares exported linear `LogisticRegression` (L2) against smooth quadratic splines (`SplineTransformer`) and sparse/elastic-net (`ElasticNet` via `saga`) inside the identical 50 outer splits (separate from the production linear `model.json` deployment):"
         )
         add("")
-        add("| Mode | Model | ROC-AUC (Mean ± SD [50-fold range]) | AP | Brier | 10-Bin ECE |")
-        add("|---|---|---|---|---|---|")
+        add("| Mode | Model | Conv Warnings | ROC-AUC (Mean ± SD [50-fold range]) | AP | Brier | 10-Bin ECE |")
+        add("|---|---|---|---|---|---|---|")
         for mode_key in ("full_13", "non_invasive_11"):
             mb = comp[mode_key]
             for mlabel, mdata in (
-                ("Production L2 Linear LogReg", mb["logreg_l2_linear"]),
+                ("Exported L2 Linear LogReg", mb["logreg_l2_linear"]),
                 ("Quadratic Spline LogReg", mb["spline_logreg"]),
                 ("ElasticNet LogReg (`saga`)", mb["elasticnet_logreg"]),
             ):
                 add(
-                    f"| `{mode_key}` | {mlabel} | {_fmt_cv(mdata, 'roc_auc')} | "
+                    f"| `{mode_key}` | {mlabel} | `{mdata.get('n_convergence_warnings', 0)}` | {_fmt_cv(mdata, 'roc_auc')} | "
                     f"{_fmt_cv(mdata, 'average_precision')} | {_fmt_cv(mdata, 'brier')} | {_fmt_cv(mdata, 'ece_10bin')} |"
                 )
         add("")
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1984,6 +2570,7 @@ def main(argv: list[str] | None = None) -> None:
         "rf_full_13": evaluate_predictions(y_test_arr, pipe_rf.predict_proba(X_test)[:, 1]),
         "logreg_non_invasive_11": evaluate_predictions(y_test_arr, pipe_lr_ni.predict_proba(X_test)[:, 1]),
     }
+    test_61_auto_route = evaluate_test61_auto_route(X_test, y_test, pipe_lr_full, pipe_lr_ni)
 
     # 4. Split-brain & mode-imputation trap
     split_brain, imputation_trap = analyze_split_brain_and_imputation(
@@ -2075,6 +2662,23 @@ def main(argv: list[str] | None = None) -> None:
             y_c_elg, p_c_elg, train_prevalence=train_prev_242
         )
 
+    # 7b. Cross-fitted within-cohort intercept recalibration (base model fixed; never exported)
+    calibration_diagnostics_cross_fitted: dict[str, Any] = {
+        "test_61_full_13": evaluate_cross_fitted_recalibration(
+            y_test_arr, p_test_full_lr, train_prevalence=train_prev_242
+        ),
+        "test_61_non_invasive_11": evaluate_cross_fitted_recalibration(
+            y_test_arr, p_test_ni_lr, train_prevalence=train_prev_242
+        ),
+    }
+    for ckey in ("hungarian", "switzerland", "va", "pooled_external"):
+        _, X_cln_c, _ = compute_form_coverage_audit(ext_frames_with_pooled[ckey])
+        y_c_arr = ext_frames_with_pooled[ckey]["target"].to_numpy(dtype=int)
+        p_c_cln = pipe_lr_ni.predict_proba(X_cln_c)[:, 1]
+        calibration_diagnostics_cross_fitted[f"{ckey}_cleaned"] = evaluate_cross_fitted_recalibration(
+            y_c_arr, p_c_cln, train_prevalence=train_prev_242
+        )
+
     # 8. Section 9: Multi-threshold Wilson ratios & DCA Net Benefit
     threshold_dca_analysis: dict[str, Any] = {
         "test_61_full_13": compute_threshold_dca_curve(y_test_arr, p_test_full_lr),
@@ -2101,6 +2705,15 @@ def main(argv: list[str] | None = None) -> None:
         X_all, y_all, cv_10x5, nested_cv
     )
 
+    external_cohorts_prov = {
+        ckey: {
+            "filename": cohort_meta[ckey]["filename"],
+            "n_rows": int(cohort_meta[ckey]["n"]),
+            "normalized_sha256": str(cohort_meta[ckey]["raw_audit"]["normalized_sha256"]),
+        }
+        for ckey in ("hungarian", "switzerland", "va")
+    }
+
     metrics = {
         "provenance": build_provenance_record(
             DATA_CSV,
@@ -2110,6 +2723,7 @@ def main(argv: list[str] | None = None) -> None:
             },
             sklearn_version=sklearn.__version__,
             model_evaluated="non_invasive_11",
+            external_cohorts=external_cohorts_prov,
         ),
         "metric_definitions": {
             "target_label": (
@@ -2132,6 +2746,10 @@ def main(argv: list[str] | None = None) -> None:
                 "seed": BOOTSTRAP_SEED,
                 "ci_level": 0.95,
             },
+            "content_sha256": (
+                "Canonical JSON SHA-256 checksum over report scientific contents (excluding 'content_sha256'); "
+                "detects accidental edits or number drift, and is NOT a cryptographic anti-tampering signature."
+            ),
         },
         "dataset": {
             "cleveland_n": int(len(df_full)),
@@ -2146,6 +2764,7 @@ def main(argv: list[str] | None = None) -> None:
         "repeated_cv_10x5_all_303": repeated_cv,
         "nested_cv_10x5_all_303": nested_cv,
         "test_61": test_61,
+        "test_61_auto_route": test_61_auto_route,
         "split_brain_rf_vs_logreg": split_brain,
         "mode_imputation_false_reassurance_trap": imputation_trap,
         "collinearity_and_referral_bias": collinearity,
@@ -2156,14 +2775,22 @@ def main(argv: list[str] | None = None) -> None:
             "results": ext_results,
         },
         "calibration_diagnostics": calibration_diagnostics,
+        "calibration_diagnostics_cross_fitted": calibration_diagnostics_cross_fitted,
         "threshold_dca_analysis": threshold_dca_analysis,
         "loco_cv_4_centers": loco_cv,
         "imputation_sensitivity": imputation_sensitivity,
         "model_complexity_benchmark": complexity_benchmark,
     }
+    metrics["content_sha256"] = compute_report_content_sha256(metrics)
 
-    metrics_json_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    report_md_path.write_text(render_markdown_report(metrics), encoding="utf-8")
+    write_text_lf(metrics_json_path, json.dumps(metrics, indent=2, allow_nan=False) + "\n")
+    write_text_lf(report_md_path, render_markdown_report(metrics))
+
+    def _f4_opt(v: float | None) -> str:
+        return "N/A" if v is None else f"{v:.4f}"
+
+    def _f3_opt(v: float | None) -> str:
+        return "N/A" if v is None else f"{v:.3f}"
 
     print(f"wrote {metrics_json_path}")
     print(f"wrote {report_md_path}")
@@ -2183,6 +2810,11 @@ def main(argv: list[str] | None = None) -> None:
         f"{nested_cv['logreg_non_invasive_11']['roc_auc']['std']:.4f}"
     )
     print(
+        f"test_61 auto route: routes={test_61_auto_route['route_counts']} "
+        f"AUC={_f4_opt(test_61_auto_route['evaluation']['roc_auc'])} "
+        f"Brier={_f4_opt(test_61_auto_route['evaluation']['brier'])}"
+    )
+    print(
         f"Mode trap shift: {imputation_trap['combined_healthy_mode_log_odds_shift']:.4f} "
         f"(test_pos naive recall={imputation_trap['test_61_positives_with_ca_thal_masked']['naive_mode_imputed_full_13_recall']:.4f} "
         f"vs non_inv recall={imputation_trap['test_61_positives_with_ca_thal_masked']['safe_non_invasive_11_recall']:.4f})"
@@ -2191,11 +2823,10 @@ def main(argv: list[str] | None = None) -> None:
         r_raw = ext_results[key]["raw"]
         r_cln = ext_results[key]["impossible_zeros_as_nan"]
         r_elg = ext_results[key]["form_eligible_11"]
-        elg_auc_str = "N/A" if r_elg["roc_auc"] is None else f"{r_elg['roc_auc']:.4f}"
         print(
-            f"External {key}: N={r_raw['n']} prev={r_raw['prevalence']:.3f} | "
-            f"raw AUC={r_raw['roc_auc']:.4f} | clean AUC={r_cln['roc_auc']:.4f} | "
-            f"eligible ({r_elg['n']}/{r_raw['n']}) AUC={elg_auc_str}"
+            f"External {key}: N={r_raw['n']} prev={_f3_opt(r_raw['prevalence'])} | "
+            f"raw AUC={_f4_opt(r_raw['roc_auc'])} | clean AUC={_f4_opt(r_cln['roc_auc'])} | "
+            f"eligible ({r_elg['n']}/{r_raw['n']}) AUC={_f4_opt(r_elg['roc_auc'])}"
         )
 
 

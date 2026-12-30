@@ -17,7 +17,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -51,16 +53,23 @@ from common import (  # noqa: E402
     NUM_COLS,
     load_split,
 )
-from heart_risk.presets import CLINICAL_PRESETS  # noqa: E402
+from heart_risk.engine import HeartRiskEngine  # noqa: E402
+from heart_risk.presets import CLINICAL_PRESETS, DEFAULT_LOW_MAX, DEFAULT_MODERATE_MAX  # noqa: E402
+from scripts.data_validation import official_external_cohorts_provenance  # noqa: E402
 from scripts.ml_common import (  # noqa: E402
+    BOOTSTRAP_RESAMPLES,
+    BOOTSTRAP_SEED,
     C_GRID,
     N_ECE_BINS,
+    PIPELINE_SPEC_CONFIG,
     RANDOM_STATE,
     build_provenance_record,
     compute_ece,
     extract_mode_spec,
     make_logreg_pipeline,
     verify_provenance_match,
+    verify_report_content_sha256,
+    write_text_lf,
 )
 
 OUT_DIR = Path(__file__).resolve().parent
@@ -123,7 +132,7 @@ def export_single_mode(
         {"model__C": C_GRID},
         cv=cv_5,
         scoring="roc_auc",
-        n_jobs=-1,
+        n_jobs=1,
     )
     gs.fit(X_train, y_train)
     best_c = float(gs.best_params_["model__C"])
@@ -325,9 +334,301 @@ def build_golden_cases(
             "Exact probabilities, log-odds z, intercept, and per-input delta_z contributions "
             "verified against scikit-learn (< 1e-12) for both full_13 and non_invasive_11."
         ),
-        "tolerance": 1e-6,
+        "tolerance": 1e-12,
         "cases": cases,
     }
+
+
+_REQUIRED_EXTERNAL_COHORTS = ("hungarian", "switzerland", "va", "pooled_external")
+_UNIT_INTERVAL_METRICS = (
+    "roc_auc",
+    "average_precision",
+    "pr_auc",
+    "brier",
+    "ece_10bin",
+    "mean_pred_prob",
+    "prevalence",
+)
+
+
+def _is_non_bool_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _is_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _check_unit_metric(val: Any, context: str) -> float:
+    if not _is_finite_number(val):
+        raise ValueError(f"{context}: expected finite numeric metric, got {val!r}.")
+    fval = float(val)
+    if fval < 0.0 or fval > 1.0:
+        raise ValueError(f"{context}: metric value {fval!r} is outside valid range [0.0, 1.0].")
+    return fval
+
+
+def _check_nonneg_metric(val: Any, context: str) -> float:
+    if not _is_finite_number(val):
+        raise ValueError(f"{context}: expected finite non-negative numeric metric, got {val!r}.")
+    fval = float(val)
+    if fval < 0.0:
+        raise ValueError(f"{context}: log_loss {fval!r} cannot be negative.")
+    return fval
+
+
+def _validate_bootstrap_block(boot: Any, context: str) -> None:
+    if boot is None:
+        return
+    if not isinstance(boot, dict):
+        raise ValueError(f"{context}: bootstrap_ci must be a dict or null.")
+    for mkey in ("roc_auc", "average_precision", "pr_auc", "brier"):
+        entry = boot.get(mkey)
+        if entry is None:
+            continue
+        if not isinstance(entry, dict):
+            raise ValueError(f"{context}.{mkey}: bootstrap entry must be a dict or null.")
+        ci = entry.get("ci_95")
+        if ci is None:
+            continue
+        if not isinstance(ci, list) or len(ci) != 2:
+            raise ValueError(f"{context}.{mkey}.ci_95: expected [lo, hi], got {ci!r}.")
+        lo = _check_unit_metric(ci[0], f"{context}.{mkey}.ci_95[0]")
+        hi = _check_unit_metric(ci[1], f"{context}.{mkey}.ci_95[1]")
+        if lo > hi:
+            raise ValueError(f"{context}.{mkey}.ci_95: inverted interval [{lo}, {hi}].")
+
+
+def _validate_metric_variant(
+    var: Any,
+    context: str,
+    *,
+    expected_n: int | None = None,
+    expected_n_pos: int | None = None,
+    expected_n_neg: int | None = None,
+) -> None:
+    if not isinstance(var, dict):
+        raise ValueError(f"{context}: expected dict, got {type(var).__name__}.")
+
+    n_val = var.get("n")
+    n_pos = var.get("n_pos")
+    n_neg = var.get("n_neg")
+    if n_val is not None:
+        if not _is_non_bool_int(n_val) or n_val < 0:
+            raise ValueError(f"{context}.n: expected non-negative int, got {n_val!r}.")
+        if expected_n is not None and n_val != expected_n:
+            raise ValueError(f"{context}.n ({n_val}) != cohort expected ({expected_n}).")
+    if n_pos is not None:
+        if not _is_non_bool_int(n_pos) or n_pos < 0:
+            raise ValueError(f"{context}.n_pos: expected non-negative int, got {n_pos!r}.")
+        if expected_n_pos is not None and n_pos != expected_n_pos:
+            raise ValueError(f"{context}.n_pos ({n_pos}) != cohort expected ({expected_n_pos}).")
+    if n_neg is not None:
+        if not _is_non_bool_int(n_neg) or n_neg < 0:
+            raise ValueError(f"{context}.n_neg: expected non-negative int, got {n_neg!r}.")
+        if expected_n_neg is not None and n_neg != expected_n_neg:
+            raise ValueError(f"{context}.n_neg ({n_neg}) != cohort expected ({expected_n_neg}).")
+    if n_val is not None and n_pos is not None and n_neg is not None:
+        if n_pos + n_neg != n_val:
+            raise ValueError(
+                f"{context}: impossible class sum n_pos ({n_pos}) + n_neg ({n_neg}) != n ({n_val})."
+            )
+
+    if n_val == 0:
+        for nullable_key in (
+            "roc_auc",
+            "average_precision",
+            "pr_auc",
+            "brier",
+            "ece_10bin",
+            "log_loss",
+            "mean_pred_prob",
+            "confusion_matrix",
+        ):
+            if var.get(nullable_key) is not None:
+                raise ValueError(
+                    f"{context}.{nullable_key}: empty cohort (n==0) must report None, got {var.get(nullable_key)!r}."
+                )
+        _validate_bootstrap_block(var.get("bootstrap_ci"), f"{context}.bootstrap_ci")
+        return
+
+    for mkey in _UNIT_INTERVAL_METRICS:
+        if mkey in var and var[mkey] is not None:
+            _check_unit_metric(var[mkey], f"{context}.{mkey}")
+    if "log_loss" in var and var["log_loss"] is not None:
+        _check_nonneg_metric(var["log_loss"], f"{context}.log_loss")
+
+    has_ap = "average_precision" in var
+    has_pr = "pr_auc" in var
+    if not has_ap and not has_pr:
+        raise ValueError(f"{context}: must provide 'average_precision' or 'pr_auc'.")
+    if has_ap and has_pr:
+        ap_v = var["average_precision"]
+        pr_v = var["pr_auc"]
+        if (ap_v is None) != (pr_v is None):
+            raise ValueError(
+                f"{context}: contradictory nullable average_precision ({ap_v!r}) vs pr_auc ({pr_v!r})."
+            )
+        if ap_v is not None and abs(float(ap_v) - float(pr_v)) > 1e-12:
+            raise ValueError(
+                f"{context}: contradictory average_precision ({ap_v!r}) != pr_auc ({pr_v!r})."
+            )
+
+    cm = var.get("confusion_matrix")
+    if cm is not None:
+        if not isinstance(cm, dict):
+            raise ValueError(f"{context}.confusion_matrix: expected dict or null.")
+        for ck in ("tn", "fp", "fn", "tp"):
+            if not _is_non_bool_int(cm.get(ck)) or cm[ck] < 0:
+                raise ValueError(f"{context}.confusion_matrix.{ck}: invalid count {cm.get(ck)!r}.")
+        cm_total = cm["tn"] + cm["fp"] + cm["fn"] + cm["tp"]
+        if n_val is not None and cm_total != n_val:
+            raise ValueError(f"{context}.confusion_matrix sum ({cm_total}) != n ({n_val}).")
+        if n_pos is not None and (cm["tp"] + cm["fn"]) != n_pos:
+            raise ValueError(f"{context}.confusion_matrix tp+fn != n_pos ({n_pos}).")
+        if n_neg is not None and (cm["tn"] + cm["fp"]) != n_neg:
+            raise ValueError(f"{context}.confusion_matrix tn+fp != n_neg ({n_neg}).")
+
+    _validate_bootstrap_block(var.get("bootstrap_ci"), f"{context}.bootstrap_ci")
+
+
+def validate_evaluation_report(
+    eval_data: Any,
+    *,
+    expected_provenance: dict[str, Any] | None = None,
+    require_content_sha256: bool = True,
+) -> None:
+    """Strictly validate evaluation report checksum, provenance, schema & internal consistency."""
+    if not isinstance(eval_data, dict):
+        raise ValueError("Evaluation report must be a JSON object.")
+
+    if require_content_sha256 or "content_sha256" in eval_data:
+        verify_report_content_sha256(eval_data)
+
+    if expected_provenance is not None:
+        verify_provenance_match(eval_data.get("provenance"), expected_provenance)
+
+    ext = eval_data.get("external_validation")
+    if ext is not None:
+        if not isinstance(ext, dict):
+            raise ValueError("external_validation must be a JSON object.")
+        expected_mode = (
+            expected_provenance["model_evaluated"]
+            if expected_provenance is not None
+            else (eval_data.get("provenance") or {}).get("model_evaluated", "non_invasive_11")
+        )
+        if ext.get("model_evaluated") != expected_mode:
+            raise ValueError(
+                f"external_validation.model_evaluated={ext.get('model_evaluated')!r} != {expected_mode!r}."
+            )
+        if ext.get("zero_retraining") is not True:
+            raise ValueError(
+                f"external_validation.zero_retraining must be True, got {ext.get('zero_retraining')!r}."
+            )
+
+        cohorts = ext.get("cohorts")
+        results = ext.get("results")
+        if not isinstance(cohorts, dict) or not isinstance(results, dict):
+            raise ValueError("external_validation must contain dict 'cohorts' and 'results'.")
+
+        missing_c = [k for k in _REQUIRED_EXTERNAL_COHORTS if k not in cohorts or k not in results]
+        if missing_c:
+            raise ValueError(f"external_validation missing required cohorts: {missing_c}.")
+
+        for ckey in _REQUIRED_EXTERNAL_COHORTS:
+            meta = cohorts[ckey]
+            res_block = results[ckey]
+            if not isinstance(meta, dict) or not isinstance(res_block, dict):
+                raise ValueError(f"external_validation.{ckey}: cohort/results must be dicts.")
+            n = meta.get("n")
+            n_pos = meta.get("n_pos")
+            if not _is_non_bool_int(n) or n <= 0:
+                raise ValueError(f"external_validation.cohorts.{ckey}.n invalid: {n!r}.")
+            if not _is_non_bool_int(n_pos) or not (0 <= n_pos <= n):
+                raise ValueError(f"external_validation.cohorts.{ckey}.n_pos invalid: {n_pos!r} for n={n}.")
+            prev = _check_unit_metric(meta.get("prevalence"), f"external_validation.cohorts.{ckey}.prevalence")
+            if abs(prev - (n_pos / n)) > 1e-9:
+                raise ValueError(
+                    f"external_validation.cohorts.{ckey}.prevalence ({prev}) != n_pos/n ({n_pos/n})."
+                )
+            n_neg = n - n_pos
+
+            cov = meta.get("coverage")
+            if cov is not None:
+                if not isinstance(cov, dict):
+                    raise ValueError(f"external_validation.cohorts.{ckey}.coverage must be a dict.")
+                cov_n = cov.get("n_total")
+                cov_pos = cov.get("n_pos")
+                cov_neg = cov.get("n_neg")
+                cov_comp = cov.get("n_complete_11")
+                cov_elig = cov.get("n_eligible_11")
+                cov_ep = cov.get("eligible_n_pos")
+                cov_en = cov.get("eligible_n_neg")
+                cov_exc = cov.get("n_excluded")
+                for fn, fv in (
+                    ("n_total", cov_n),
+                    ("n_pos", cov_pos),
+                    ("n_neg", cov_neg),
+                    ("n_complete_11", cov_comp),
+                    ("n_eligible_11", cov_elig),
+                    ("eligible_n_pos", cov_ep),
+                    ("eligible_n_neg", cov_en),
+                    ("n_excluded", cov_exc),
+                ):
+                    if not _is_non_bool_int(fv) or fv < 0:
+                        raise ValueError(f"{ckey}.coverage.{fn}: invalid int {fv!r}.")
+                if cov_n != n or cov_pos != n_pos or cov_pos + cov_neg != cov_n:
+                    raise ValueError(f"{ckey}.coverage cohort total/class count mismatch.")
+                if not (0 <= cov_elig <= cov_comp <= cov_n):
+                    raise ValueError(
+                        f"{ckey}.coverage invalid counts: eligible={cov_elig}, complete={cov_comp}, total={cov_n}."
+                    )
+                if cov_ep + cov_en != cov_elig:
+                    raise ValueError(f"{ckey}.coverage eligible_n_pos + eligible_n_neg != n_eligible_11.")
+                if cov_exc != cov_n - cov_elig:
+                    raise ValueError(f"{ckey}.coverage n_excluded != n_total - n_eligible_11.")
+                me = cov.get("mutually_exclusive_exclusions")
+                if not isinstance(me, dict) or sum(me.values()) != cov_exc:
+                    raise ValueError(f"{ckey}.coverage mutually_exclusive_exclusions sum mismatch.")
+                if cov_elig == 0 and cov.get("eligible_prevalence") is not None:
+                    raise ValueError(f"{ckey}.coverage eligible_prevalence must be None when n_eligible_11==0.")
+
+            for req_v in ("raw", "impossible_zeros_as_nan"):
+                if req_v not in res_block:
+                    raise ValueError(f"external_validation.results.{ckey} missing '{req_v}'.")
+                _validate_metric_variant(
+                    res_block[req_v],
+                    f"external_validation.results.{ckey}.{req_v}",
+                    expected_n=n,
+                    expected_n_pos=n_pos,
+                    expected_n_neg=n_neg,
+                )
+            if "form_eligible_11" in res_block:
+                exp_el_n = cov["n_eligible_11"] if isinstance(cov, dict) else None
+                exp_el_p = cov["eligible_n_pos"] if isinstance(cov, dict) else None
+                exp_el_g = cov["eligible_n_neg"] if isinstance(cov, dict) else None
+                _validate_metric_variant(
+                    res_block["form_eligible_11"],
+                    f"external_validation.results.{ckey}.form_eligible_11",
+                    expected_n=exp_el_n,
+                    expected_n_pos=exp_el_p,
+                    expected_n_neg=exp_el_g,
+                )
+
+        # Pooled cohort consistency against the three center cohorts
+        sum_n = sum(cohorts[c]["n"] for c in ("hungarian", "switzerland", "va"))
+        sum_pos = sum(cohorts[c]["n_pos"] for c in ("hungarian", "switzerland", "va"))
+        if cohorts["pooled_external"]["n"] != sum_n or cohorts["pooled_external"]["n_pos"] != sum_pos:
+            raise ValueError(
+                f"pooled_external totals ({cohorts['pooled_external']['n']}, {cohorts['pooled_external']['n_pos']}) "
+                f"!= center sum ({sum_n}, {sum_pos})."
+            )
+        if all(isinstance(cohorts[c].get("coverage"), dict) for c in _REQUIRED_EXTERNAL_COHORTS):
+            sum_elig = sum(cohorts[c]["coverage"]["n_eligible_11"] for c in ("hungarian", "switzerland", "va"))
+            if cohorts["pooled_external"]["coverage"]["n_eligible_11"] != sum_elig:
+                raise ValueError(
+                    f"pooled_external n_eligible_11 ({cohorts['pooled_external']['coverage']['n_eligible_11']}) != sum ({sum_elig})."
+                )
 
 
 def _compact_variant_metrics(res: dict[str, Any]) -> dict[str, Any]:
@@ -350,6 +651,7 @@ def _compact_variant_metrics(res: dict[str, Any]) -> dict[str, Any]:
         out["n_neg"] = res["n_neg"]
     boot = res.get("bootstrap_ci")
     if isinstance(boot, dict):
+        ap_ci_obj = boot.get("average_precision") if isinstance(boot.get("average_precision"), dict) else boot.get("pr_auc")
         out["bootstrap_ci"] = {
             "seed": boot.get("seed"),
             "n_bootstrap_requested": boot.get("n_bootstrap_requested"),
@@ -358,8 +660,8 @@ def _compact_variant_metrics(res: dict[str, Any]) -> dict[str, Any]:
             "roc_auc_ci_95": (boot.get("roc_auc") or {}).get("ci_95")
             if isinstance(boot.get("roc_auc"), dict)
             else None,
-            "average_precision_ci_95": (boot.get("average_precision") or {}).get("ci_95")
-            if isinstance(boot.get("average_precision"), dict)
+            "average_precision_ci_95": ap_ci_obj.get("ci_95")
+            if isinstance(ap_ci_obj, dict)
             else None,
             "brier_ci_95": (boot.get("brier") or {}).get("ci_95")
             if isinstance(boot.get("brier"), dict)
@@ -368,11 +670,12 @@ def _compact_variant_metrics(res: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _read_verified_eval_data(
+def _read_and_validate_eval_data(
     *,
     expected_provenance: dict[str, Any] | None = None,
     eval_metrics_path: Path = EVAL_METRICS_JSON,
     allow_missing_external: bool = False,
+    require_content_sha256: bool = True,
 ) -> dict[str, Any] | None:
     if not eval_metrics_path.exists():
         if allow_missing_external:
@@ -382,7 +685,19 @@ def _read_verified_eval_data(
             "or pass --allow-missing-external to export without external validation."
         )
 
-    eval_data = json.loads(eval_metrics_path.read_text(encoding="utf-8"))
+    try:
+        eval_data = json.loads(eval_metrics_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Corrupt JSON in {eval_metrics_path}: {exc}") from exc
+
+    # Existing files must ALWAYS pass integrity, provenance & structural validation —
+    # --allow-missing-external never bypasses validation for a present incompatible/corrupt file.
+    validate_evaluation_report(
+        eval_data,
+        expected_provenance=expected_provenance,
+        require_content_sha256=require_content_sha256,
+    )
+
     ext = eval_data.get("external_validation")
     if not ext:
         if allow_missing_external:
@@ -391,34 +706,17 @@ def _read_verified_eval_data(
             f"{eval_metrics_path} does not contain 'external_validation'. "
             "Re-run 'python scripts/evaluate_heart.py' or pass --allow-missing-external."
         )
-
-    if expected_provenance is not None:
-        verify_provenance_match(eval_data.get("provenance"), expected_provenance)
     return eval_data
 
 
-def load_external_validation_summary(
-    *,
-    expected_provenance: dict[str, Any] | None = None,
-    eval_metrics_path: Path = EVAL_METRICS_JSON,
-    allow_missing_external: bool = False,
-) -> dict[str, Any] | None:
-    """Read and provenance-verify external validation metrics from scripts/evaluate_heart.py."""
-    eval_data = _read_verified_eval_data(
-        expected_provenance=expected_provenance,
-        eval_metrics_path=eval_metrics_path,
-        allow_missing_external=allow_missing_external,
-    )
-    if eval_data is None:
-        return None
+def _extract_external_summary_from_eval_data(eval_data: dict[str, Any]) -> dict[str, Any]:
     ext = eval_data["external_validation"]
-
     summary: dict[str, Any] = {
         "model_evaluated": ext["model_evaluated"],
         "zero_retraining": ext["zero_retraining"],
         "cohorts": {},
     }
-    for key in ["hungarian", "switzerland", "va", "pooled_external"]:
+    for key in _REQUIRED_EXTERNAL_COHORTS:
         meta = ext["cohorts"][key]
         res_block = ext["results"][key]
         cohort_entry: dict[str, Any] = {
@@ -449,14 +747,88 @@ def load_external_validation_summary(
     return summary
 
 
+def load_external_validation_summary(
+    *,
+    expected_provenance: dict[str, Any] | None = None,
+    eval_metrics_path: Path = EVAL_METRICS_JSON,
+    allow_missing_external: bool = False,
+    require_content_sha256: bool = True,
+) -> dict[str, Any] | None:
+    """Read, provenance-verify, and strictly validate external validation metrics."""
+    eval_data = _read_and_validate_eval_data(
+        expected_provenance=expected_provenance,
+        eval_metrics_path=eval_metrics_path,
+        allow_missing_external=allow_missing_external,
+        require_content_sha256=require_content_sha256,
+    )
+    if eval_data is None:
+        return None
+    return _extract_external_summary_from_eval_data(eval_data)
+
+
+def write_export_artifacts_atomic(
+    model_json: dict[str, Any],
+    golden_json: dict[str, Any],
+    output_dir: Path,
+) -> tuple[Path, Path]:
+    """Stage both artifacts in output_dir temp files, validate parity < 1e-12, then os.replace."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_text = json.dumps(model_json, indent=2, allow_nan=False) + "\n"
+    golden_text = json.dumps(golden_json, indent=2, allow_nan=False) + "\n"
+
+    with tempfile.TemporaryDirectory(dir=output_dir, prefix=".export_stage_") as stage_dir:
+        stage = Path(stage_dir)
+        tmp_model = stage / "model.json"
+        tmp_golden = stage / "golden_cases.json"
+        write_text_lf(tmp_model, model_text)
+        write_text_lf(tmp_golden, golden_text)
+
+        staged_engine = HeartRiskEngine.from_json_file(tmp_model)
+        staged_golden = json.loads(tmp_golden.read_text(encoding="utf-8"))
+        tol = float(staged_golden.get("tolerance", 1e-12))
+        if tol > 1e-12:
+            raise ValueError(f"Exported golden tolerance {tol} exceeds required 1e-12.")
+        for case in staged_golden["cases"]:
+            res = staged_engine.predict_research(case["input"], mode=case["mode"])
+            if abs(res.probability - float(case["probability"])) >= tol:
+                raise ValueError(f"Staged golden case probability mismatch: {case['name']}")
+            if abs(res.z - float(case["z"])) >= tol:
+                raise ValueError(f"Staged golden case z mismatch: {case['name']}")
+            cmap = res.contribution_map()
+            for col, exp_dz in case["contributions"].items():
+                if abs(cmap[col] - float(exp_dz)) >= tol:
+                    raise ValueError(f"Staged golden delta_z mismatch: {case['name']}.{col}")
+
+        out_path = output_dir / "model.json"
+        golden_path = output_dir / "golden_cases.json"
+        os.replace(tmp_model, out_path)
+        os.replace(tmp_golden, golden_path)
+        return out_path, golden_path
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Export dual-mode model.json v2 and golden_cases.json v2.")
     parser.add_argument(
         "--allow-missing-external",
         action="store_true",
-        help="Allow exporting model.json without docs/evaluation_metrics.json external validation.",
+        help="Allow exporting model.json when docs/evaluation_metrics.json is absent.",
+    )
+    parser.add_argument(
+        "--eval-metrics",
+        type=Path,
+        default=EVAL_METRICS_JSON,
+        help="Path to evaluation_metrics.json generated by scripts/evaluate_heart.py.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=OUT_DIR,
+        help="Destination directory for model.json and golden_cases.json.",
     )
     args = parser.parse_args(argv)
+
+    eval_metrics_path = args.eval_metrics.resolve()
+    output_dir = args.output_dir.resolve()
 
     df_full = pd.read_csv(DATA)
     X_all = df_full.drop(columns="target")
@@ -496,16 +868,17 @@ def main(argv: list[str] | None = None) -> None:
         best_c_map=best_c_map,
         sklearn_version=sklearn.__version__,
         model_evaluated="non_invasive_11",
+        external_cohorts=official_external_cohorts_provenance(),
     )
-    ext_summary = load_external_validation_summary(
+    verified_eval = _read_and_validate_eval_data(
         expected_provenance=expected_provenance,
-        eval_metrics_path=EVAL_METRICS_JSON,
-        allow_missing_external=args.allow_missing_external,
+        eval_metrics_path=eval_metrics_path,
+        allow_missing_external=bool(args.allow_missing_external),
     )
-    verified_eval = _read_verified_eval_data(
-        expected_provenance=expected_provenance,
-        eval_metrics_path=EVAL_METRICS_JSON,
-        allow_missing_external=args.allow_missing_external,
+    ext_summary = (
+        _extract_external_summary_from_eval_data(verified_eval)
+        if verified_eval is not None
+        else None
     )
     if verified_eval is not None:
         nested_all = verified_eval.get("nested_cv_10x5_all_303", {})
@@ -528,6 +901,10 @@ def main(argv: list[str] | None = None) -> None:
         "random_state": RANDOM_STATE,
         "sklearn_version": sklearn.__version__,
         "c_grid": C_GRID,
+        "cleaning_coverage_protocol": PIPELINE_SPEC_CONFIG["cleaning_coverage_protocol"],
+        "config_fingerprint": expected_provenance["config_fingerprint"],
+        "bootstrap_resamples": BOOTSTRAP_RESAMPLES,
+        "bootstrap_seed": BOOTSTRAP_SEED,
         "provenance": expected_provenance,
         "cv_5fold_train": "StratifiedKFold(n_splits=5, shuffle=True, random_state=42)",
         "cv_10x5_repeated": "RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)",
@@ -552,8 +929,8 @@ def main(argv: list[str] | None = None) -> None:
             "auto": "Use non_invasive_11 when ca is null or thal is null; otherwise use full_13.",
         },
         "risk_bands": {
-            "low_max": 0.35,
-            "moderate_max": 0.65,
+            "low_max": DEFAULT_LOW_MAX,
+            "moderate_max": DEFAULT_MODERATE_MAX,
             "note": "Illustrative cut-offs, not validated clinical thresholds.",
         },
         "models": {
@@ -563,18 +940,14 @@ def main(argv: list[str] | None = None) -> None:
         "metadata": top_metadata,
     }
 
-    out_path = OUT_DIR / "model.json"
-    out_path.write_text(json.dumps(model_json, indent=2), encoding="utf-8")
-    print(f"wrote {out_path}")
-
     golden = build_golden_cases(
         {"full_13": full_block, "non_invasive_11": ni_block},
         {"full_13": pipe_full, "non_invasive_11": pipe_ni},
         X_test,
         X_all,
     )
-    golden_path = OUT_DIR / "golden_cases.json"
-    golden_path.write_text(json.dumps(golden, indent=2), encoding="utf-8")
+    out_path, golden_path = write_export_artifacts_atomic(model_json, golden, output_dir)
+    print(f"wrote {out_path}")
     print(f"wrote {golden_path}  ({len(golden['cases'])} cases)")
 
 

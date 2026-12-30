@@ -30,7 +30,7 @@ const Map<String, String> kEnglishStrings = <String, String>{
   // --- Permanent disclaimer ----------------------------------------------
   'disclaimer':
       'Educational project. NOT a medical diagnostic tool.\n'
-          '100% offline on-device inference — zero internet permission or storage.',
+          '100% offline on-device calculation with zero storage — model inference never uses the network (release manifest declares zero INTERNET permission).',
 
   // --- Telemetry & mode ---------------------------------------------------
   'telemetryFmt': 'Offline · 2 Modes · {kb} KB · LogReg v2',
@@ -155,9 +155,15 @@ const Map<String, String> kEnglishStrings = <String, String>{
   'whatIfBaseline': 'Baseline',
   'whatIfSimulated': 'What-If',
   'whatIfDelta': 'Delta',
+  'whatIfPpUnit': 'percentage points',
+  'whatIfModelsFmt': 'Baseline model: {base} · What-If model: {sim}',
+  'whatIfModeDiffNote':
+      'Simulated model differs from baseline model; part of the change may reflect switching between full_13 and non_invasive_11.',
   'whatIfInvasiveToggle': 'Mask ca & thal as Unknown (route to non_invasive_11)',
   'whatIfInvasiveDisabledNote':
-      'Already running non_invasive_11 (ca/thal unavailable or excluded) — unmasking requires Full 13 with observed ca & thal.',
+      'Locked to non_invasive_11 because ca or thal is Unknown in the baseline — Full 13 unmasking requires both tests observed.',
+  'whatIfForcedModeNote':
+      'Locked to non_invasive_11 while baseline mode is "{mode}" — switch to Full Clinical 13 with both ca & thal observed to toggle.',
   'whatIfReset': 'Reset sliders',
   'caveatTitle': 'Understanding counter-intuitive weights (age, fbs, cp=4)',
   'caveatBody':
@@ -208,10 +214,11 @@ const Map<String, String> kEnglishStrings = <String, String>{
   'cohortSwitzerland': 'Switzerland',
   'cohortVa': 'VA Long Beach',
   'cohortPooled': 'Pooled External',
-  'labOfflineTitle': 'Verified Offline Privacy',
+  'labOfflineTitle': 'Offline On-Device Privacy',
+  'labOptionalMetaMissing':
+      'Optional internal/external validation metadata is omitted from this minimal model.json artifact.',
   'labOfflineBody':
-      'Release APK declares zero INTERNET permission and zero persistent storage plugins. '
-          'All numbers are computed ephemerally in RAM.',
+      'On-device calculation makes zero network calls and pubspec.yaml declares zero storage or network plugins (inputs live in volatile RAM only). Release source manifest declares android:allowBackup="false" and zero INTERNET permission (debug builds include INTERNET solely for Flutter dev tools).',
   'labAttribution':
       'Dataset: UCI Machine Learning Repository — Heart Disease (Cleveland, Hungarian, Switzerland, VA Long Beach).',
 };
@@ -232,7 +239,7 @@ const Map<String, String> kPersianStrings = <String, String>{
   // --- Permanent disclaimer ----------------------------------------------
   'disclaimer':
       'این برنامه یک پروژه‌ی آموزشی است و ابزار تشخیص پزشکی نیست؛ جایگزین مراجعه به پزشک نیست.\n'
-          'اجرای ۱۰۰٪ آفلاین روی گوشی بدون دسترسی اینترنت و بدون ذخیره‌سازی.',
+          'محاسبهٔ ۱۰۰٪ آفلاین روی دستگاه بدون ذخیره‌سازی و بدون ارسال داده (مانیفست release فاقد مجوز اینترنت است).',
 
   // --- Telemetry & mode ---------------------------------------------------
   'telemetryFmt': 'آفلاین · 2 حالت · {kb} KB · LogReg v2',
@@ -356,9 +363,15 @@ const Map<String, String> kPersianStrings = <String, String>{
   'whatIfBaseline': 'پایه فعلی',
   'whatIfSimulated': 'شبیه‌سازی',
   'whatIfDelta': 'تغییر',
+  'whatIfPpUnit': 'واحد درصد',
+  'whatIfModelsFmt': 'مدل مبنا: {base} · مدل شبیه‌سازی: {sim}',
+  'whatIfModeDiffNote':
+      'مدل شبیه‌سازی با مدل مبنا متفاوت است؛ بخشی از اختلاف عدد می‌تواند ناشی از تغییر خود مدل (۱۳ به ۱۱ ویژگی) باشد.',
   'whatIfInvasiveToggle': 'نامشخص کردن ca و thal (مسیر non_invasive_11)',
   'whatIfInvasiveDisabledNote':
-      'هم‌اکنون مدل غیرتهاجمی 11 فعال است (ca/thal نامشخص یا حذف شده‌اند)؛ برای بازگشت به مدل کامل باید هر دو تست در حالت ۱۳ ویژگی مقدار داشته باشند.',
+      'قفل‌شده روی non_invasive_11 چون ca یا thal در ورودی مبنا نامشخص است؛ بازگشت به ۱۳ ویژگی نیازمند داشتن هر دو آزمایش است.',
+  'whatIfForcedModeNote':
+      'قفل‌شده روی non_invasive_11 چون حالت مبنا «{mode}» است؛ برای تغییر، حالت بالینی کامل (۱۳ ویژگی) با ca و thal مشخص را برگزینید.',
   'whatIfReset': 'بازنشانی اسلایدرها',
   'caveatTitle': 'توضیح ضرایب هم‌خطی و سوگیری ارجاع (age، fbs، cp=4)',
   'caveatBody':
@@ -409,9 +422,11 @@ const Map<String, String> kPersianStrings = <String, String>{
   'cohortSwitzerland': 'سوئیس',
   'cohortVa': 'لانگ‌بیچ VA',
   'cohortPooled': 'تجمیع خارجی',
-  'labOfflineTitle': 'حریم خصوصی و آفلاین بودن',
+  'labOfflineTitle': 'حریم خصوصی و محاسبهٔ آفلاین روی دستگاه',
+  'labOptionalMetaMissing':
+      'متادیتای اختیاری اعتبارسنجی در این فایل حداقلی model.json وجود ندارد.',
   'labOfflineBody':
-      'فایل نصبی فاقد مجوز INTERNET و فاقد افزونه‌ی ذخیره‌سازی است؛ همه‌ی اعداد فقط در حافظه‌ی موقت محاسبه می‌شوند.',
+      'محاسبه کاملاً روی دستگاه و بدون ارتباط شبکه انجام می‌شود و هیچ افزونهٔ ذخیره‌سازی یا شبکه در pubspec.yaml نیست (همهٔ اعداد فقط در RAM می‌مانند). مانیفست اصلی/release دارای android:allowBackup="false" و فاقد مجوز INTERNET است (نسخهٔ debug صرفاً برای ابزار توسعه مجوز INTERNET دارد).',
   'labAttribution':
       'منبع داده: UCI Machine Learning Repository — Heart Disease (Cleveland, Hungarian, Switzerland, VA Long Beach).',
 };

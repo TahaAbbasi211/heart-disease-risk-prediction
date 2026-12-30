@@ -9,8 +9,12 @@ on:
 
 jobs:
   verify-and-test:
-    name: Python CI (Offline)
-    runs-on: ubuntu-latest
+    name: Python CI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Check out repository
@@ -26,18 +30,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Verify zero-ML runtime import isolation
-        run: |
-          python -c "import sys; import app; from heart_risk import DEFAULT_INPUTS, predict; res = predict(DEFAULT_INPUTS); banned = ('scripts', 'sklearn', 'joblib', 'shap', 'matplotlib', 'seaborn', 'scipy', 'numpy', 'pandas'); bad = [m for m in banned if any(k == m or k.startswith(m + '.') for k in sys.modules)]; assert not bad, bad; print('Runtime isolation OK:', round(res.probability, 6))"
-
-      - name: Verify mobile asset byte parity
-        run: python mobile_export/sync_mobile_assets.py --check
-
-      - name: Verify dual-mode formula parity against sklearn
-        run: python mobile_export/verify_formula.py
-
-      - name: Run offline pytest suite
-        run: python -m pytest -v
+      - name: Run non-mutating Python & asset verification suite
+        run: python scripts/verify_project.py --skip-flutter
 
   flutter-ci:
     name: Flutter CI
@@ -61,13 +55,13 @@ jobs:
         run: flutter pub get
 
       - name: Analyze Dart code
-        run: flutter analyze
+        run: flutter analyze --no-pub
 
       - name: Run Flutter tests
-        run: flutter test
+        run: flutter test --no-pub -r expanded
 
   external-evaluation:
-    name: Full UCI Evaluation & Export Pipeline
+    name: Full Clean Reproduction & Export Verification
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
@@ -85,12 +79,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Run full external evaluation, export & parity verification
+      - name: Verify committed asset & README parity before reproduction
         run: |
-          python scripts/evaluate_heart.py
-          python mobile_export/export_model.py
-          python -c "import json, subprocess; ref = json.loads(subprocess.check_output(['git', 'show', 'HEAD:mobile_export/model.json'], text=True)); cur = json.loads(open('mobile_export/model.json', encoding='utf-8').read()); max_diff = max(max(abs(a - b) for a, b in zip(ref['models'][m]['coef'], cur['models'][m]['coef'])) for m in ('full_13', 'non_invasive_11')); max_i = max(abs(ref['models'][m]['intercept'] - cur['models'][m]['intercept']) for m in ('full_13', 'non_invasive_11')); print(f'Cross-OS weight max diff: coef={max_diff:.3e}, intercept={max_i:.3e}'); assert max_diff < 1e-5 and max_i < 1e-5"
-          python mobile_export/sync_mobile_assets.py
           python mobile_export/sync_mobile_assets.py --check
-          python mobile_export/verify_formula.py
-          python -m pytest -v
+          python scripts/sync_readme_metrics.py --check
+
+      - name: Run full clean temp-directory evaluation, export & model comparison
+        run: python scripts/verify_project.py --full --skip-flutter

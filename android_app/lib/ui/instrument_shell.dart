@@ -205,9 +205,11 @@ class _DockItem extends StatelessWidget {
     final theme = Theme.of(context);
     return Expanded(
       child: Semantics(
+        container: true,
         button: true,
         selected: selected,
         label: label,
+        onTap: onTap,
         excludeSemantics: true,
         child: InkWell(
           borderRadius: BorderRadius.circular(18),

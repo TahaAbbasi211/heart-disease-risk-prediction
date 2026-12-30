@@ -251,17 +251,28 @@ class LabInfoTab extends StatelessWidget {
                 style: theme.textTheme.labelSmall?.copyWith(color: pal.textMuted),
               ),
               const SizedBox(height: 12),
-              _InternalModeBlock(
-                title: s.s('modeBadgeFull'),
-                spec: model.full13,
-                strings: s,
-              ),
-              const SizedBox(height: 12),
-              _InternalModeBlock(
-                title: s.s('modeBadgeNi'),
-                spec: model.nonInvasive11,
-                strings: s,
-              ),
+              if (model.full13.metadata == null ||
+                  model.nonInvasive11.metadata == null)
+                Text(
+                  s.s('labOptionalMetaMissing'),
+                  key: const ValueKey('lab_optional_meta_missing'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: pal.textMuted,
+                  ),
+                )
+              else ...[
+                _InternalModeBlock(
+                  title: s.s('modeBadgeFull'),
+                  spec: model.full13,
+                  strings: s,
+                ),
+                const SizedBox(height: 12),
+                _InternalModeBlock(
+                  title: s.s('modeBadgeNi'),
+                  spec: model.nonInvasive11,
+                  strings: s,
+                ),
+              ],
             ],
           ),
         ),

@@ -70,6 +70,7 @@ void main() {
   test('all 27 golden cases match probability, z, intercept, and deltaZ within 1e-12', () {
     expect(golden['schema_version'], 2);
     expect(golden['format'], 'heart-risk-golden-cases/2');
+    expect((golden['tolerance'] as num).toDouble(), 1e-12);
     final cases = golden['cases'] as List<dynamic>;
     expect(cases.length, 27);
 
@@ -444,5 +445,142 @@ void main() {
     final hun = ext.cohorts['hungarian']!;
     expect(hun.nEligible11, 94);
     expect(hun.formEligible11?.rocAuc, isNotNull);
+  });
+
+  test('shared contract_fixtures.json input and model cases match Python contract identically', () {
+    dynamic decodeVal(dynamic v) {
+      if (v == '__NaN__') return double.nan;
+      if (v == '__Inf__') return double.infinity;
+      if (v == '__-Inf__') return double.negativeInfinity;
+      return (v as num?)?.toDouble();
+    }
+
+    Map<String, dynamic> mutateModel(
+      Map<String, dynamic> base,
+      String mutation,
+    ) {
+      final s = jsonDecode(jsonEncode(base)) as Map<String, dynamic>;
+      switch (mutation) {
+        case 'schema_version_float':
+          s['schema_version'] = 2.0;
+          break;
+        case 'default_mode_null':
+          s['default_mode'] = null;
+          break;
+        case 'positive_class_zero':
+          s['positive_class'] = 0;
+          break;
+        case 'positive_class_bool':
+          s['positive_class'] = true;
+          break;
+        case 'positive_class_label_healthy':
+          s['positive_class_label'] = 'healthy';
+          break;
+        case 'disallowed_sex_category_9':
+          final full = s['models']['full_13'] as Map<String, dynamic>;
+          ((full['categorical'] as Map)['sex'] as Map)['categories'] = [0.0, 9.0];
+          final feats = (full['output_features'] as List).cast<String>();
+          feats[feats.indexOf('cat__sex_1.0')] = 'cat__sex_9.0';
+          break;
+        case 'strip_optional_metadata':
+          s.remove('metadata');
+          s.remove('positive_class');
+          s.remove('positive_class_label');
+          for (final m in (s['models'] as Map).values) {
+            (m as Map).remove('metadata');
+          }
+          break;
+        case 'ap_standard_only':
+        case 'pr_auc_legacy_only':
+        case 'ap_and_pr_auc_equal':
+          final dropKey = mutation == 'ap_standard_only'
+              ? 'pr_auc'
+              : 'average_precision';
+          for (final m in (s['models'] as Map).values) {
+            final meta = (m as Map)['metadata'] as Map<String, dynamic>;
+            for (final sec in const [
+              'cv_10x5_repeated',
+              'cv_10x5_nested',
+              'test_61',
+            ]) {
+              final blk = meta[sec] as Map<String, dynamic>?;
+              if (blk != null) {
+                if (mutation == 'ap_and_pr_auc_equal') {
+                  blk['pr_auc'] ??= jsonDecode(jsonEncode(blk['average_precision']));
+                } else {
+                  if (dropKey == 'average_precision' && blk['pr_auc'] == null) {
+                    blk['pr_auc'] = jsonDecode(jsonEncode(blk['average_precision']));
+                  }
+                  blk.remove(dropKey);
+                }
+              }
+            }
+          }
+          final ext = ((s['metadata'] as Map)['external_validation'] as Map)['cohorts'] as Map;
+          for (final c in ext.values) {
+            for (final vname in const ['raw', 'impossible_zeros_as_nan', 'form_eligible_11']) {
+              final vblk = (c as Map)[vname] as Map?;
+              if (vblk != null && mutation != 'ap_and_pr_auc_equal') {
+                vblk.remove(dropKey);
+              }
+            }
+          }
+          break;
+        case 'ap_and_pr_auc_contradictory':
+          final rep = (((s['models'] as Map)['full_13'] as Map)['metadata'] as Map)['cv_10x5_repeated'] as Map;
+          rep['pr_auc'] = jsonDecode(jsonEncode(rep['average_precision']));
+          (rep['pr_auc'] as Map)['mean'] = ((rep['average_precision'] as Map)['mean'] as num).toDouble() - 0.1;
+          break;
+        default:
+          fail('Unknown mutation $mutation');
+      }
+      return s;
+    }
+
+    final fixtures = jsonDecode(
+      File('../mobile_export/contract_fixtures.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+
+    for (final rawCase in fixtures['input_cases'] as List<dynamic>) {
+      final c = rawCase as Map<String, dynamic>;
+      final id = c['id'] as String;
+      final inputsRaw = c['inputs'] as Map<String, dynamic>;
+      final inputs = <String, double?>{
+        for (final entry in inputsRaw.entries) entry.key: decodeVal(entry.value) as double?,
+      };
+      final mode = c['mode'] as String;
+      final validate = c['validate'] as bool;
+      if (c['expect_accept'] as bool) {
+        final res = model.predict(inputs, mode: mode, validate: validate);
+        expect(res.mode, c['expected_mode'], reason: id);
+      } else {
+        expect(
+          () => model.predict(inputs, mode: mode, validate: validate),
+          throwsA(isA<HeartValidationException>()),
+          reason: id,
+        );
+      }
+    }
+
+    final resResearch = model.predictResearch({...kDefaultInputs, 'age': 55.5});
+    expect(resResearch.evaluationPath, 'research');
+
+    final baseSpec = jsonDecode(File('assets/model.json').readAsStringSync())
+        as Map<String, dynamic>;
+    for (final rawMc in fixtures['model_contract_cases'] as List<dynamic>) {
+      final mc = rawMc as Map<String, dynamic>;
+      final id = mc['id'] as String;
+      final mutated = mutateModel(baseSpec, mc['mutation'] as String);
+      if (mc['expect_accept'] as bool) {
+        final parsed = HeartModel.fromJson(mutated);
+        expect(parsed.full13.coef.length, 28, reason: id);
+      } else {
+        expect(
+          () => HeartModel.fromJson(mutated),
+          throwsA(isA<HeartValidationException>()),
+          reason: id,
+        );
+      }
+    }
   });
 }

@@ -1,0 +1,339 @@
+{
+  "schema_version": 1,
+  "note": "Shared engine & model contract fixtures verified independently by both pytest and flutter test.",
+  "input_cases": [
+    {
+      "id": "valid_min_bounds_full_13",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 20, "sex": 0, "cp": 1, "trestbps": 80, "chol": 100,
+        "fbs": 0, "restecg": 0, "thalach": 60, "exang": 0, "oldpeak": 0.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": true,
+      "expected_mode": "full_13"
+    },
+    {
+      "id": "valid_max_bounds_and_decimal_oldpeak",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 100, "sex": 1, "cp": 4, "trestbps": 220, "chol": 600,
+        "fbs": 1, "restecg": 2, "thalach": 220, "exang": 1, "oldpeak": 1.25,
+        "slope": 3, "ca": 3, "thal": 7
+      },
+      "expect_accept": true,
+      "expected_mode": "full_13"
+    },
+    {
+      "id": "valid_oldpeak_max_boundary_7_0",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 7.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": true,
+      "expected_mode": "full_13"
+    },
+    {
+      "id": "valid_whole_float_55_0_for_age",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55.0, "sex": 1, "cp": 1, "trestbps": 130.0, "chol": 240.0,
+        "fbs": 0, "restecg": 0, "thalach": 150.0, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": true,
+      "expected_mode": "full_13"
+    },
+    {
+      "id": "reject_fractional_age_55_5",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55.5, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "non_integer_value"
+    },
+    {
+      "id": "reject_fractional_trestbps_130_5",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130.5, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "non_integer_value"
+    },
+    {
+      "id": "reject_fractional_chol_240_25",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240.25,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "non_integer_value"
+    },
+    {
+      "id": "reject_fractional_thalach_150_1",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150.1, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "non_integer_value"
+    },
+    {
+      "id": "reject_below_min_age_19",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 19, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "out_of_bounds"
+    },
+    {
+      "id": "reject_above_max_oldpeak_7_1",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 7.1,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "out_of_bounds"
+    },
+    {
+      "id": "reject_extreme_large_age_1e300",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 1e300, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "out_of_bounds"
+    },
+    {
+      "id": "reject_unknown_field_key",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3, "extra_field": 1
+      },
+      "expect_accept": false,
+      "error_code": "unknown_key"
+    },
+    {
+      "id": "reject_null_core_chol",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": null,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "missing_required"
+    },
+    {
+      "id": "reject_nan_age",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": "__NaN__", "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "non_finite"
+    },
+    {
+      "id": "reject_inf_chol",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": "__Inf__",
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "non_finite"
+    },
+    {
+      "id": "reject_invalid_category_cp_9",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 9, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "invalid_category"
+    },
+    {
+      "id": "reject_invalid_ca_99_even_with_thal_null",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 99, "thal": null
+      },
+      "expect_accept": false,
+      "error_code": "invalid_category"
+    },
+    {
+      "id": "auto_route_missing_ca_only",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": null, "thal": 3
+      },
+      "expect_accept": true,
+      "expected_mode": "non_invasive_11"
+    },
+    {
+      "id": "auto_route_missing_thal_only",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": null
+      },
+      "expect_accept": true,
+      "expected_mode": "non_invasive_11"
+    },
+    {
+      "id": "auto_route_missing_both_ca_thal",
+      "mode": "auto",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": null, "thal": null
+      },
+      "expect_accept": true,
+      "expected_mode": "non_invasive_11"
+    },
+    {
+      "id": "reject_explicit_full_13_missing_ca",
+      "mode": "full_13",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": null, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "incomplete_full_13"
+    },
+    {
+      "id": "non_invasive_11_ignores_explicit_ca_thal",
+      "mode": "non_invasive_11",
+      "validate": true,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 3, "thal": 7
+      },
+      "expect_accept": true,
+      "expected_mode": "non_invasive_11"
+    },
+    {
+      "id": "reject_validate_false_strict_predict",
+      "mode": "auto",
+      "validate": false,
+      "inputs": {
+        "age": 55, "sex": 1, "cp": 1, "trestbps": 130, "chol": 240,
+        "fbs": 0, "restecg": 0, "thalach": 150, "exang": 0, "oldpeak": 1.0,
+        "slope": 1, "ca": 0, "thal": 3
+      },
+      "expect_accept": false,
+      "error_code": "validate_false_disallowed"
+    }
+  ],
+  "model_contract_cases": [
+    {
+      "id": "reject_schema_version_float_2_0",
+      "mutation": "schema_version_float",
+      "expect_accept": false
+    },
+    {
+      "id": "reject_default_mode_null",
+      "mutation": "default_mode_null",
+      "expect_accept": false
+    },
+    {
+      "id": "reject_positive_class_zero",
+      "mutation": "positive_class_zero",
+      "expect_accept": false
+    },
+    {
+      "id": "reject_positive_class_bool",
+      "mutation": "positive_class_bool",
+      "expect_accept": false
+    },
+    {
+      "id": "reject_positive_class_label_reversed",
+      "mutation": "positive_class_label_healthy",
+      "expect_accept": false
+    },
+    {
+      "id": "reject_disallowed_category_code",
+      "mutation": "disallowed_sex_category_9",
+      "expect_accept": false
+    },
+    {
+      "id": "accept_minimal_spec_without_optional_metadata",
+      "mutation": "strip_optional_metadata",
+      "expect_accept": true
+    },
+    {
+      "id": "accept_ap_standard_only",
+      "mutation": "ap_standard_only",
+      "expect_accept": true
+    },
+    {
+      "id": "accept_pr_auc_legacy_only",
+      "mutation": "pr_auc_legacy_only",
+      "expect_accept": true
+    },
+    {
+      "id": "accept_ap_and_pr_auc_equal",
+      "mutation": "ap_and_pr_auc_equal",
+      "expect_accept": true
+    },
+    {
+      "id": "reject_ap_and_pr_auc_contradictory",
+      "mutation": "ap_and_pr_auc_contradictory",
+      "expect_accept": false
+    }
+  ]
+}

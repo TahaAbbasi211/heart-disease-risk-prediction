@@ -273,3 +273,39 @@ def test_strict_accepts_zero_ca_and_non_invasive_ignores_invasive_fields() -> No
     res_ni_vals = predict({**DEFAULT_INPUTS, "ca": 3, "thal": 7}, mode="non_invasive_11")
     assert res_ni_none.probability == pytest.approx(res_ni_vals.probability, abs=1e-12)
     assert res_ni_none.contributions == res_ni_vals.contributions
+
+
+def test_shared_contract_input_fixtures() -> None:
+    """Shared input contract verified identically by pytest and flutter test."""
+    import json
+
+    def _decode(val: object) -> object:
+        if val == "__NaN__":
+            return float("nan")
+        if val == "__Inf__":
+            return float("inf")
+        if val == "__-Inf__":
+            return float("-inf")
+        return val
+
+    fixtures = json.loads(
+        (ROOT / "mobile_export" / "contract_fixtures.json").read_text(encoding="utf-8")
+    )
+    for case in fixtures["input_cases"]:
+        payload = {k: _decode(v) for k, v in case["inputs"].items()}
+        mode = str(case["mode"])
+        validate = bool(case["validate"])
+        if case["expect_accept"]:
+            res = predict(payload, mode=mode, validate=validate)
+            assert res.mode == case["expected_mode"], case["id"]
+        else:
+            with pytest.raises(ValidationError):
+                predict(payload, mode=mode, validate=validate)
+
+    # Boolean inputs (Python int subclass trap) and historical research parity
+    for bcol in ("age", "chol", "fbs", "ca"):
+        with pytest.raises(ValidationError):
+            predict({**DEFAULT_INPUTS, bcol: True}, mode="auto")
+    engine = load_default_engine()
+    res_res = engine.predict_research({**DEFAULT_INPUTS, "age": 55.5}, mode="auto")
+    assert res_res.evaluation_path == "research"

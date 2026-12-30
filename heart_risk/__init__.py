@@ -17,12 +17,17 @@ from .engine import (
     load_default_engine,
     predict,
     predict_research,
+    resolve_ap_metric,
     sigmoid,
 )
 from .presets import (
     CATEGORICAL_CODES,
     CLINICAL_PRESETS,
     DEFAULT_INPUTS,
+    DEFAULT_LOW_MAX,
+    DEFAULT_MODERATE_MAX,
+    DEFAULT_RISK_BANDS,
+    INTEGER_NUMERIC_COLS,
     NUMERIC_BOUNDS,
 )
 
@@ -32,11 +37,15 @@ __all__ = [
     "CLINICAL_PRESETS",
     "CORE_11_COLS",
     "DEFAULT_INPUTS",
+    "DEFAULT_LOW_MAX",
     "DEFAULT_MODEL_PATH",
+    "DEFAULT_MODERATE_MAX",
+    "DEFAULT_RISK_BANDS",
     "EXPECTED_FORMAT",
     "EXPECTED_SCHEMA_VERSION",
     "FeatureContribution",
     "HeartRiskEngine",
+    "INTEGER_NUMERIC_COLS",
     "INVASIVE_2_COLS",
     "MODEL_KEYS",
     "NUMERIC_BOUNDS",
@@ -47,5 +56,6 @@ __all__ = [
     "load_default_engine",
     "predict",
     "predict_research",
+    "resolve_ap_metric",
     "sigmoid",
 ]

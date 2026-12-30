@@ -798,16 +798,38 @@
       1.0,
       10.0
     ],
+    "cleaning_coverage_protocol": "v2_chol_trestbps_zero_to_nan_int4_bounds",
+    "config_fingerprint": "0630830ee4e8f3a0f8f7148aa2d4ab1aad03ca7cca440ad2d361e0dcf12ef17d",
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 42,
     "provenance": {
-      "heart_csv_sha256": "22e12756ee58fc33015f0439de96acca9244c426374ee3086f87066d7c83eed7",
-      "config_fingerprint": "fe57285f22106afc83b152ec1051ad04b1aeba39d691dc02682210302e900e9e",
+      "heart_csv_sha256": "e81973d3356c231ed8903aab16f5faa72d9679eb8ef6dc98a602b25df3f5d23d",
+      "config_fingerprint": "0630830ee4e8f3a0f8f7148aa2d4ab1aad03ca7cca440ad2d361e0dcf12ef17d",
       "sklearn_version": "1.6.1",
       "best_c_map": {
         "full_13": 1.0,
         "non_invasive_11": 0.1
       },
       "model_evaluated": "non_invasive_11",
-      "fingerprint": "212ce9fa5483aec028eda542283af82f36adabb45fa31abd4705ee44bc4cc599"
+      "external_cohorts": {
+        "hungarian": {
+          "filename": "processed.hungarian.data",
+          "n_rows": 294,
+          "normalized_sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796"
+        },
+        "switzerland": {
+          "filename": "processed.switzerland.data",
+          "n_rows": 123,
+          "normalized_sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314"
+        },
+        "va": {
+          "filename": "processed.va.data",
+          "n_rows": 200,
+          "normalized_sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f"
+        }
+      },
+      "heart_csv_raw_sha256": "22e12756ee58fc33015f0439de96acca9244c426374ee3086f87066d7c83eed7",
+      "fingerprint": "60440fe32c151c3f4a773b8902ef40d63a7ec54a3432eeebf212bf519a748b2f"
     },
     "cv_5fold_train": "StratifiedKFold(n_splits=5, shuffle=True, random_state=42)",
     "cv_10x5_repeated": "RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)",

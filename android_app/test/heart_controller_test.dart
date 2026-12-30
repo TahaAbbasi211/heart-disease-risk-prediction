@@ -5,6 +5,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_risk_offline/heart_model.dart';
 import 'package:heart_risk_offline/presets.dart';
@@ -216,5 +217,95 @@ void main() {
     expect(ctrl.whatIfMaskInvasive, isTrue);
     ctrl.updateWhatIf(maskInvasive: false);
     expect(ctrl.whatIfMaskInvasive, isTrue);
+  });
+
+  test('What-If override contract tracks changed fields only, discretizes ints & handles ca/thal round-trip', () {
+    final ctrl = HeartController(initialModel: model);
+    addTearDown(ctrl.dispose);
+
+    final lowPreset = kClinicalPresets.first;
+    ctrl.applyPreset(lowPreset);
+
+    // Override ONLY trestbps -> 140, then change baseline chol -> 300
+    ctrl.updateWhatIf(trestbps: 140);
+    ctrl.cholCtrl.text = '300';
+
+    double usedVal(PredictionResult r, String feat) =>
+        r.contributions.firstWhere((c) => c.feature == feat).usedValue;
+
+    final expectedBase = model.predict({...lowPreset.inputs, 'chol': 300.0});
+    final expectedSim = model.predict({
+      ...lowPreset.inputs,
+      'trestbps': 140.0,
+      'chol': 300.0,
+    });
+
+    expect(usedVal(ctrl.result!, 'trestbps'), 118.0);
+    expect(usedVal(ctrl.result!, 'chol'), 300.0);
+    expect(ctrl.result!.probability, closeTo(expectedBase.probability, 1e-12));
+
+    expect(ctrl.whatIfTrestbps, 140.0);
+    expect(ctrl.whatIfChol, 300.0);
+    expect(usedVal(ctrl.whatIfResult!, 'trestbps'), 140.0);
+    expect(usedVal(ctrl.whatIfResult!, 'chol'), 300.0);
+    expect(ctrl.whatIfResult!.probability, closeTo(expectedSim.probability, 1e-12));
+
+    // Returning overridden slider to baseline (118) clears override
+    ctrl.updateWhatIf(trestbps: 118);
+    expect(ctrl.whatIfResult!.probability, closeTo(expectedBase.probability, 1e-12));
+
+    // Discretization: 140.49 on integer slider -> stored & evaluated as 140
+    ctrl.updateWhatIf(trestbps: 140.49);
+    expect(ctrl.whatIfTrestbps, 140.0);
+    expect(usedVal(ctrl.whatIfResult!, 'trestbps'), 140.0);
+
+    // ca round-trip without manual mask: full_13 -> non_invasive_11 -> full_13
+    ctrl.setCa(null);
+    expect(ctrl.whatIfResult!.mode, kModeNonInvasive11);
+    expect(ctrl.whatIfMaskInvasive, isTrue);
+    ctrl.setCa(0.0);
+    expect(ctrl.whatIfResult!.mode, kModeFull13);
+    expect(ctrl.whatIfMaskInvasive, isFalse);
+
+    // Manual mask stays preserved across ca round-trip
+    ctrl.updateWhatIf(maskInvasive: true);
+    ctrl.setCa(null);
+    expect(ctrl.whatIfResult!.mode, kModeNonInvasive11);
+    ctrl.setCa(0.0);
+    expect(ctrl.whatIfResult!.mode, kModeNonInvasive11);
+    expect(ctrl.whatIfMaskInvasive, isTrue);
+
+    // Multi-override, clearing single override, resetWhatIf, same-preset reclick & cursor invariance
+    ctrl.updateWhatIf(chol: 260, thalach: 140, maskInvasive: false);
+    expect(ctrl.whatIfOverrides.keys, containsAll(<String>['chol', 'thalach']));
+    ctrl.updateWhatIf(chol: 300); // equal to current baseline 300 -> removes chol override
+    expect(ctrl.whatIfOverrides.containsKey('chol'), isFalse);
+    expect(ctrl.whatIfOverrides['thalach'], 140.0);
+
+    // Pure cursor/selection movement must not mutate touched fields or calculations
+    final probBeforeCursor = ctrl.result!.probability;
+    final simBeforeCursor = ctrl.whatIfResult!.probability;
+    ctrl.ageCtrl.selection = const TextSelection.collapsed(offset: 1);
+    expect(ctrl.result!.probability, probBeforeCursor);
+    expect(ctrl.whatIfResult!.probability, simBeforeCursor);
+
+    // Exact typed baseline oldpeak is never silently rounded; What-If untouched uses exact baseline
+    ctrl.oldpeakCtrl.text = '1.25';
+    expect(
+      usedVal(ctrl.result!, 'oldpeak'),
+      1.25,
+    );
+    expect(
+      usedVal(ctrl.whatIfResult!, 'oldpeak'),
+      1.25,
+    );
+
+    // Reset clears overrides; same-preset reclick clears overrides too
+    ctrl.resetWhatIf();
+    expect(ctrl.whatIfOverrides, isEmpty);
+    ctrl.updateWhatIf(trestbps: 150);
+    ctrl.applyPreset(lowPreset);
+    expect(ctrl.whatIfOverrides, isEmpty);
+    expect(ctrl.whatIfTrestbps, lowPreset.inputs['trestbps']);
   });
 }

@@ -2,7 +2,7 @@
   "schema_version": 2,
   "format": "heart-risk-golden-cases/2",
   "note": "Exact probabilities, log-odds z, intercept, and per-input delta_z contributions verified against scikit-learn (< 1e-12) for both full_13 and non_invasive_11.",
-  "tolerance": 1e-06,
+  "tolerance": 1e-12,
   "cases": [
     {
       "name": "full_13: raw row 87 with missing invasive value",

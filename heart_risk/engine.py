@@ -34,7 +34,13 @@ import math
 from pathlib import Path
 from typing import Any, Mapping
 
-from .presets import NUMERIC_BOUNDS
+from .presets import (
+    CATEGORICAL_CODES,
+    DEFAULT_LOW_MAX,
+    DEFAULT_MODERATE_MAX,
+    INTEGER_NUMERIC_COLS,
+    NUMERIC_BOUNDS,
+)
 
 EXPECTED_FORMAT = "heart-risk-linear-formula/2"
 EXPECTED_SCHEMA_VERSION = 2
@@ -55,8 +61,6 @@ CORE_11_COLS = (
 )
 INVASIVE_2_COLS = ("ca", "thal")
 ALL_13_COLS = CORE_11_COLS + INVASIVE_2_COLS
-DEFAULT_LOW_MAX = 0.35
-DEFAULT_MODERATE_MAX = 0.65
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "mobile_export" / "model.json"
 
 
@@ -282,10 +286,16 @@ def _validate_model_spec(name: str, spec: Mapping[str, Any]) -> None:
         raw_cats = cat_spec.get("categories")
         if not isinstance(raw_cats, list) or not raw_cats:
             raise ValidationError(f"Model '{name}' categorical '{col}' must define non-empty categories.")
+        allowed_domain = {float(x) for x in CATEGORICAL_CODES[col]}
         seen_cats: set[float] = set()
         parsed_cats: list[float] = []
         for idx, c in enumerate(raw_cats):
             cv = _require_finite_number(c, f"Model '{name}' categorical '{col}'.categories[{idx}]")
+            if cv not in allowed_domain:
+                raise ValidationError(
+                    f"Model '{name}' categorical '{col}' contains disallowed category code {cv}; "
+                    f"allowed: {sorted(allowed_domain)}."
+                )
             if cv in seen_cats:
                 raise ValidationError(f"Model '{name}' categorical '{col}' has duplicate category {cv}.")
             seen_cats.add(cv)
@@ -339,6 +349,91 @@ def _validate_model_spec(name: str, spec: Mapping[str, Any]) -> None:
             )
 
 
+def resolve_ap_metric(
+    container: Mapping[str, Any],
+    context: str,
+    *,
+    required: bool = True,
+) -> Any:
+    """Resolve average_precision / legacy pr_auc consistently and reject contradictions."""
+    has_ap = "average_precision" in container
+    has_pr = "pr_auc" in container
+    ap_val = container.get("average_precision") if has_ap else None
+    pr_val = container.get("pr_auc") if has_pr else None
+
+    if has_ap and has_pr:
+        if (ap_val is None) != (pr_val is None):
+            raise ValidationError(
+                f"{context}: average_precision={ap_val!r} contradicts pr_auc={pr_val!r}."
+            )
+        if isinstance(ap_val, Mapping) and isinstance(pr_val, Mapping):
+            for key in ("mean", "std"):
+                if key in ap_val or key in pr_val:
+                    a = _require_finite_number(ap_val.get(key), f"{context}.average_precision[{key}]")
+                    b = _require_finite_number(pr_val.get(key), f"{context}.pr_auc[{key}]")
+                    if abs(a - b) > 1e-12:
+                        raise ValidationError(
+                            f"{context}: average_precision.{key}={a} contradicts pr_auc.{key}={b}."
+                        )
+            return ap_val
+        if isinstance(ap_val, Mapping) != isinstance(pr_val, Mapping):
+            raise ValidationError(
+                f"{context}: average_precision and pr_auc have incompatible types."
+            )
+        if ap_val is not None and pr_val is not None:
+            a = _require_finite_number(ap_val, f"{context}.average_precision")
+            b = _require_finite_number(pr_val, f"{context}.pr_auc")
+            if abs(a - b) > 1e-12:
+                raise ValidationError(
+                    f"{context}: average_precision={a} contradicts pr_auc={b}."
+                )
+        return ap_val
+
+    if has_ap:
+        return ap_val
+    if has_pr:
+        return pr_val
+    if required:
+        raise ValidationError(f"{context}: missing both 'average_precision' and 'pr_auc'.")
+    return None
+
+
+def _validate_optional_metadata(spec: Mapping[str, Any]) -> None:
+    """Validate AP/pr_auc consistency across optional model and external validation metadata."""
+    models = spec.get("models", {})
+    for mkey, mblock in models.items():
+        if not isinstance(mblock, Mapping):
+            continue
+        meta = mblock.get("metadata")
+        if meta is None:
+            continue
+        if not isinstance(meta, Mapping):
+            raise ValidationError(f"Model '{mkey}' metadata must be a mapping when present.")
+        for sec in ("cv_10x5_repeated", "cv_10x5_nested", "test_61"):
+            if sec in meta and meta[sec] is not None:
+                sec_block = meta[sec]
+                if not isinstance(sec_block, Mapping):
+                    raise ValidationError(f"Model '{mkey}' metadata.{sec} must be a mapping.")
+                resolve_ap_metric(sec_block, f"models.{mkey}.metadata.{sec}", required=True)
+
+    top_meta = spec.get("metadata")
+    if isinstance(top_meta, Mapping) and top_meta.get("external_validation") is not None:
+        ext = top_meta["external_validation"]
+        if not isinstance(ext, Mapping) or not isinstance(ext.get("cohorts"), Mapping):
+            raise ValidationError("metadata.external_validation must contain a 'cohorts' mapping.")
+        for ckey, cblock in ext["cohorts"].items():
+            if not isinstance(cblock, Mapping):
+                continue
+            for variant in ("raw", "impossible_zeros_as_nan", "form_eligible_11"):
+                vblock = cblock.get(variant)
+                if isinstance(vblock, Mapping):
+                    resolve_ap_metric(
+                        vblock,
+                        f"metadata.external_validation.cohorts.{ckey}.{variant}",
+                        required=False,
+                    )
+
+
 class HeartRiskEngine:
     """Dual-mode pure-Python Logistic Regression engine with exact delta_z."""
 
@@ -348,18 +443,33 @@ class HeartRiskEngine:
         sv = spec.get("schema_version")
         if (
             spec.get("format") != EXPECTED_FORMAT
-            or isinstance(sv, bool)
+            or type(sv) is not int
             or sv != EXPECTED_SCHEMA_VERSION
         ):
             raise ValidationError(
                 f"Unsupported model spec format={spec.get('format')!r}, "
                 f"schema_version={sv!r}."
             )
-        default_mode = spec.get("default_mode", "full_13")
-        if not isinstance(default_mode, str) or default_mode not in MODEL_KEYS:
-            raise ValidationError(
-                f"Model spec invalid default_mode={default_mode!r}; expected one of {MODEL_KEYS}."
-            )
+        if "default_mode" in spec:
+            default_mode = spec["default_mode"]
+            if not isinstance(default_mode, str) or default_mode not in MODEL_KEYS:
+                raise ValidationError(
+                    f"Model spec invalid default_mode={default_mode!r}; expected one of {MODEL_KEYS}."
+                )
+        else:
+            default_mode = "full_13"
+        if "positive_class" in spec:
+            pc = spec["positive_class"]
+            if type(pc) is not int or pc != 1:
+                raise ValidationError(
+                    f"Model spec invalid positive_class={pc!r}; expected integer 1."
+                )
+        if "positive_class_label" in spec:
+            pcl = spec["positive_class_label"]
+            if not isinstance(pcl, str) or pcl.strip().lower() != "disease":
+                raise ValidationError(
+                    f"Model spec invalid positive_class_label={pcl!r}; expected 'disease'."
+                )
         models = spec.get("models")
         if not isinstance(models, dict):
             raise ValidationError("Model spec missing 'models' object.")
@@ -368,6 +478,7 @@ class HeartRiskEngine:
                 raise ValidationError(f"Model spec missing required mode '{key}'.")
             _validate_model_spec(key, models[key])
 
+        _validate_optional_metadata(spec)
         self.low_max, self.moderate_max = _parse_risk_bands(spec)
         self.raw_spec: dict[str, Any] = spec
         self.models: dict[str, dict[str, Any]] = models
@@ -470,6 +581,11 @@ class HeartRiskEngine:
                     if raw_val < lo or raw_val > hi:
                         raise ValidationError(
                             f"Input '{col}'={raw_val} is outside physiological bounds [{lo}, {hi}]."
+                        )
+                if enforce_bounds and col in INTEGER_NUMERIC_COLS:
+                    if abs(raw_val - round(raw_val)) > 1e-9:
+                        raise ValidationError(
+                            f"Input '{col}'={raw_val} must be a whole integer value without decimals."
                         )
                 used_val = raw_val
                 imputed = False

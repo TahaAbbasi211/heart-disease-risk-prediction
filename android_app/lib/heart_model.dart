@@ -51,6 +51,24 @@ const Map<String, ({double min, double max})> kNumericBounds =
   'oldpeak': (min: 0.0, max: 7.0),
 };
 
+const Set<String> kIntegerNumericCols = <String>{
+  'age',
+  'trestbps',
+  'chol',
+  'thalach',
+};
+
+const Map<String, List<double>> kCategoricalCodes = <String, List<double>>{
+  'sex': <double>[0.0, 1.0],
+  'cp': <double>[1.0, 2.0, 3.0, 4.0],
+  'fbs': <double>[0.0, 1.0],
+  'restecg': <double>[0.0, 1.0, 2.0],
+  'exang': <double>[0.0, 1.0],
+  'slope': <double>[1.0, 2.0, 3.0],
+  'ca': <double>[0.0, 1.0, 2.0, 3.0],
+  'thal': <double>[3.0, 6.0, 7.0],
+};
+
 class HeartValidationException implements Exception {
   HeartValidationException(this.message);
 
@@ -190,9 +208,15 @@ class CategoricalStats {
       );
     }
     final seen = <double>{};
+    final allowedDomain = kCategoricalCodes[col];
     final parsedCats = <double>[];
     for (var i = 0; i < rawCats.length; i++) {
       final cv = _requireFiniteDouble(rawCats[i], 'categorical.$col.categories[$i]');
+      if (allowedDomain != null && !allowedDomain.contains(cv)) {
+        throw HeartValidationException(
+          'Categorical "$col" contains disallowed code $cv; allowed: $allowedDomain.',
+        );
+      }
       if (!seen.add(cv)) {
         throw HeartValidationException(
           'Categorical "$col" has duplicate category $cv.',
@@ -273,19 +297,43 @@ class RepeatedCvMetadata {
   final Map<String, int>? selectedCCounts;
 
   factory RepeatedCvMetadata.fromJson(Map<String, dynamic> json) {
-    final prSummary = MetricSummary.fromJson(json['pr_auc'] as Map<String, dynamic>);
     final apRaw = json['average_precision'];
+    final prRaw = json['pr_auc'];
+    MetricSummary? apSummary;
+    MetricSummary? prSummary;
+    if (apRaw != null) {
+      if (apRaw is! Map<String, dynamic>) {
+        throw HeartValidationException('average_precision must be a metric summary object.');
+      }
+      apSummary = MetricSummary.fromJson(apRaw);
+    }
+    if (prRaw != null) {
+      if (prRaw is! Map<String, dynamic>) {
+        throw HeartValidationException('pr_auc must be a metric summary object.');
+      }
+      prSummary = MetricSummary.fromJson(prRaw);
+    }
+    if (apSummary == null && prSummary == null) {
+      throw HeartValidationException('Repeated CV missing both average_precision and pr_auc.');
+    }
+    if (apSummary != null && prSummary != null) {
+      if ((apSummary.mean - prSummary.mean).abs() > 1e-12 ||
+          (apSummary.std - prSummary.std).abs() > 1e-12) {
+        throw HeartValidationException(
+          'Contradictory average_precision (${apSummary.mean}) vs pr_auc (${prSummary.mean}).',
+        );
+      }
+    }
+    final canonicalAp = apSummary ?? prSummary!;
     final rawCounts = json['selected_c_counts'];
     return RepeatedCvMetadata(
       rocAuc: MetricSummary.fromJson(json['roc_auc'] as Map<String, dynamic>),
-      prAuc: prSummary,
+      prAuc: prSummary ?? canonicalAp,
       brier: MetricSummary.fromJson(json['brier'] as Map<String, dynamic>),
       ece10Bin:
           MetricSummary.fromJson(json['ece_10bin'] as Map<String, dynamic>),
       logLoss: MetricSummary.fromJson(json['log_loss'] as Map<String, dynamic>),
-      averagePrecision: apRaw is Map<String, dynamic>
-          ? MetricSummary.fromJson(apRaw)
-          : prSummary,
+      averagePrecision: canonicalAp,
       selectedCCounts: rawCounts is Map<String, dynamic>
           ? <String, int>{
               for (final e in rawCounts.entries) e.key: (e.value as num).toInt(),
@@ -381,7 +429,17 @@ class Test61Metadata {
   final Threshold05Metadata? threshold05;
 
   factory Test61Metadata.fromJson(Map<String, dynamic> json) {
-    final pr = (json['pr_auc'] as num).toDouble();
+    final ap = _optionalDouble(json['average_precision']);
+    final pr = _optionalDouble(json['pr_auc']);
+    if (ap == null && pr == null) {
+      throw HeartValidationException('test_61 missing both average_precision and pr_auc.');
+    }
+    if (ap != null && pr != null && (ap - pr).abs() > 1e-12) {
+      throw HeartValidationException(
+        'test_61 average_precision ($ap) contradicts pr_auc ($pr).',
+      );
+    }
+    final canonicalAp = ap ?? pr!;
     final boot = json['bootstrap_ci'];
     List<double>? aucCi;
     List<double>? apCi;
@@ -404,13 +462,13 @@ class Test61Metadata {
     return Test61Metadata(
       n: (json['n'] as num).toInt(),
       rocAuc: (json['roc_auc'] as num).toDouble(),
-      prAuc: pr,
+      prAuc: pr ?? canonicalAp,
       brier: (json['brier'] as num).toDouble(),
       ece10Bin: (json['ece_10bin'] as num).toDouble(),
       logLoss: (json['log_loss'] as num).toDouble(),
       recall: (json['recall'] as num).toDouble(),
       precision: (json['precision'] as num).toDouble(),
-      averagePrecision: _optionalDouble(json['average_precision']) ?? pr,
+      averagePrecision: canonicalAp,
       rocAucCi95: aucCi,
       averagePrecisionCi95: apCi,
       brierCi95: brierCi,
@@ -489,12 +547,27 @@ class ExternalVariantMetrics {
 
   factory ExternalVariantMetrics.fromJson(Map<String, dynamic> json) {
     final boot = json['bootstrap_ci'];
+    final hasAp = json.containsKey('average_precision');
+    final hasPr = json.containsKey('pr_auc');
     final pr = _optionalDouble(json['pr_auc']);
-    final ap = _optionalDouble(json['average_precision']) ?? pr;
+    final ap = _optionalDouble(json['average_precision']);
+    if (hasAp && hasPr) {
+      if ((ap == null) != (pr == null)) {
+        throw HeartValidationException(
+          'External variant average_precision ($ap) contradicts pr_auc ($pr).',
+        );
+      }
+      if (ap != null && pr != null && (ap - pr).abs() > 1e-12) {
+        throw HeartValidationException(
+          'External variant average_precision ($ap) contradicts pr_auc ($pr).',
+        );
+      }
+    }
+    final resolvedAp = ap ?? pr;
     return ExternalVariantMetrics(
       rocAuc: _optionalDouble(json['roc_auc']),
-      prAuc: pr,
-      averagePrecision: ap,
+      prAuc: pr ?? resolvedAp,
+      averagePrecision: resolvedAp,
       brier: _optionalDouble(json['brier']),
       ece10Bin: _optionalDouble(json['ece_10bin']),
       logLoss: _optionalDouble(json['log_loss']),
@@ -911,13 +984,36 @@ class HeartModel {
       );
     }
 
-    final rawDefaultMode = json['default_mode'] ?? kModeFull13;
-    if (rawDefaultMode is! String ||
-        (rawDefaultMode != kModeFull13 &&
-            rawDefaultMode != kModeNonInvasive11)) {
-      throw HeartValidationException(
-        'Invalid default_mode "$rawDefaultMode".',
-      );
+    final String defaultMode;
+    if (json.containsKey('default_mode')) {
+      final rawDefaultMode = json['default_mode'];
+      if (rawDefaultMode is! String ||
+          (rawDefaultMode != kModeFull13 &&
+              rawDefaultMode != kModeNonInvasive11)) {
+        throw HeartValidationException(
+          'Invalid default_mode "$rawDefaultMode".',
+        );
+      }
+      defaultMode = rawDefaultMode;
+    } else {
+      defaultMode = kModeFull13;
+    }
+
+    if (json.containsKey('positive_class')) {
+      final pc = json['positive_class'];
+      if (pc is! int || pc != 1) {
+        throw HeartValidationException(
+          'Invalid positive_class "$pc"; expected integer 1.',
+        );
+      }
+    }
+    if (json.containsKey('positive_class_label')) {
+      final pcl = json['positive_class_label'];
+      if (pcl is! String || pcl.trim().toLowerCase() != 'disease') {
+        throw HeartValidationException(
+          'Invalid positive_class_label "$pcl"; expected "disease".',
+        );
+      }
     }
 
     final rawBands = json['risk_bands'];
@@ -961,7 +1057,7 @@ class HeartModel {
     return HeartModel(
       schemaVersion: rawSchemaVersion,
       format: format as String,
-      defaultMode: rawDefaultMode,
+      defaultMode: defaultMode,
       lowMax: lowMax,
       moderateMax: moderateMax,
       models: models,
@@ -1164,6 +1260,13 @@ class HeartModel {
           if (rawVal < bounds.min || rawVal > bounds.max) {
             throw HeartValidationException(
               "Input '$col'=$rawVal is outside [${bounds.min}, ${bounds.max}].",
+            );
+          }
+        }
+        if (enforceBounds && kIntegerNumericCols.contains(col)) {
+          if ((rawVal - rawVal.roundToDouble()).abs() > 1e-9) {
+            throw HeartValidationException(
+              "Input '$col'=$rawVal must be a whole integer value without decimals.",
             );
           }
         }

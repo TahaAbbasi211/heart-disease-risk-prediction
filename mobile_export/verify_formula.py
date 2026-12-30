@@ -120,6 +120,10 @@ def verify_golden_cases(file_engine: HeartRiskEngine) -> bool:
     if golden.get("schema_version") != 2 or golden.get("format") != "heart-risk-golden-cases/2":
         print(f"FAIL: unexpected golden_cases format/schema: {golden.get('format')!r}")
         return False
+    golden_tol = golden.get("tolerance")
+    if golden_tol != EXACT_TOL:
+        print(f"FAIL: golden_cases.json tolerance={golden_tol!r} != expected {EXACT_TOL!r}")
+        return False
 
     cases = golden["cases"]
     max_prob_err = 0.0

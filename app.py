@@ -21,6 +21,7 @@ from heart_risk import (
     PredictionResult,
     ValidationError,
     load_default_engine,
+    resolve_ap_metric,
 )
 
 st.set_page_config(
@@ -85,8 +86,10 @@ TEXT: dict[str, dict[str, str]] = {
             "over coming years. Active model: **{mode_badge}** ({omitted_note})."
         ),
         "omitted_note_full": "all 13 inputs including `ca` and `thal` used (stress/ECG inputs included)",
-        "omitted_note_ni": "`ca` and `thal` excluded from math (exercise stress/ECG inputs still used)",
+        "omitted_note_ni": "`ca` and `thal` excluded from math (exercise stress-test & ECG predictors such as thalach/exang/oldpeak/slope/restecg are still used)",
         "validation_error_fmt": "Unable to calculate risk due to invalid clinical input: {error}",
+        "model_load_error_fmt": "Unable to load or verify `model.json`: {error}",
+        "card_optional_meta_missing": "Optional internal/external validation metadata is omitted from this minimal `model.json` artifact.",
         "eq_heading": "Exact Logistic Equation",
         "chart_heading": "Per-Feature Log-Odds Contributions (Δz)",
         "whatif_heading": "What-If Sensitivity Explorer",
@@ -94,14 +97,17 @@ TEXT: dict[str, dict[str, str]] = {
         "whatif_baseline": "Baseline",
         "whatif_simulated": "What-If Simulated",
         "whatif_delta": "Change (Delta)",
+        "whatif_pp_unit": "percentage points",
+        "whatif_models_fmt": "Baseline model: **{base}** · What-If model: **{sim}**",
+        "whatif_mode_diff_note": "Note: simulated model differs from baseline model; part of the difference may result from switching between `full_13` and `non_invasive_11`.",
         "whatif_mask_invasive": "Mask `ca` & `thal` as Unknown (evaluate `non_invasive_11`)",
-        "whatif_mask_disabled": "Already evaluating `non_invasive_11` (`ca`/`thal` unknown or excluded) — unmasking requires Full 13 with both tests observed.",
+        "whatif_mask_disabled": "Locked on `non_invasive_11` (`ca`/`thal` unknown or mode excluded) — unmasking requires Full 13 with both tests observed.",
         "whatif_reset": "Reset What-If Sliders",
         "whatif_non_causal_note": (
-            "Descriptive only: moving What-If controls changes the statistical logistic regression output on this cross-sectional Cleveland model, "
+            "Descriptive only: moving What-If controls changes the statistical logistic regression log-odds output on this cross-sectional Cleveland model (fitted on concurrent UCI labels), "
             "**not** a causal intervention effect."
         ),
-        "chart_x_title": "Log-odds contribution (Δz)",
+        "chart_x_title": "Contribution to model log-odds (Δz)",
         "chart_caption": "▲ Positive Δz (crimson) pushes predicted log-odds upward; ▼ Negative Δz (teal) lowers predicted log-odds.",
         "col_feature": "Feature",
         "col_value": "Value",
@@ -229,8 +235,10 @@ TEXT: dict[str, dict[str, str]] = {
             "پیش‌بینی ابتلا در سال‌های آینده طراحی نشده است. مدل فعال: **{mode_badge}** ({omitted_note})."
         ),
         "omitted_note_full": "هر ۱۳ ویژگی شامل `ca` و `thal` لحاظ شده‌اند (ورودی‌های تست ورزش و نوار قلب نیز در مدل هستند)",
-        "omitted_note_ni": "آزمایش‌های `ca` و `thal` کنار گذاشته شده‌اند (متغیرهای تست ورزش و نوار قلب همچنان لحاظ می‌شوند)",
+        "omitted_note_ni": "آزمایش‌های `ca` و `thal` کنار گذاشته شده‌اند (متغیرهای تست ورزش و نوار قلب مانند thalach/exang/oldpeak/slope/restecg همچنان در مدل هستند)",
         "validation_error_fmt": "به دلیل نامعتبر بودن یکی از ورودی‌ها محاسبه متوقف شد: {error}",
+        "model_load_error_fmt": "بارگذاری یا اعتبارسنجی فایل `model.json` ناموفق بود: {error}",
+        "card_optional_meta_missing": "متادیتای اختیاری اعتبارسنجی در این فایل حداقلی `model.json` وجود ندارد.",
         "eq_heading": "معادله‌ی دقیق لگاریتم شانس (Log-Odds)",
         "chart_heading": "سهم هر ویژگی در لگاریتم شانس (Δz)",
         "whatif_heading": "کاوشگر حساسیت «چه می‌شود اگر» (What-If)",
@@ -238,13 +246,16 @@ TEXT: dict[str, dict[str, str]] = {
         "whatif_baseline": "پایهٔ فعلی",
         "whatif_simulated": "شبیه‌سازی What-If",
         "whatif_delta": "میزان تغییر",
+        "whatif_pp_unit": "واحد درصد",
+        "whatif_models_fmt": "مدل مبنا: **{base}** · مدل شبیه‌سازی: **{sim}**",
+        "whatif_mode_diff_note": "توجه: مدل شبیه‌سازی با مدل مبنا متفاوت است؛ بخشی از اختلاف می‌تواند ناشی از تغییر خود مدل (`full_13` به `non_invasive_11`) باشد.",
         "whatif_mask_invasive": "نامشخص کردن `ca` و `thal` (ارزیابی با `non_invasive_11`)",
-        "whatif_mask_disabled": "هم‌اکنون مدل غیرتهاجمی 11 فعال است (`ca`/`thal` نامشخص یا حذف شده‌اند)؛ برای بازگشت به مدل کامل باید هر دو تست در حالت ۱۳ ویژگی مقدار داشته باشند.",
+        "whatif_mask_disabled": "قفل‌شده روی `non_invasive_11` (`ca`/`thal` نامشخص است یا در حالت غیرتهاجمی حذف شده)؛ بازگشت به مدل کامل نیازمند حالت ۱۳ ویژگی و مقدار معتبر هر دو آزمایش است.",
         "whatif_reset": "بازنشانی اسلایدرهای What-If",
         "whatif_non_causal_note": (
-            "توضیح توصیفی و غیرعلّی: تغییر این کنترل‌ها خروجی آماری رگرسیون لجستیک روی دادهٔ مقطعی کلیولند را تغییر می‌دهد و بیانگر اثر درمانی یا علّی نیست."
+            "توضیح توصیفی و غیرعلّی: تغییر این کنترل‌ها خروجی لگاریتم شانس (log-odds) رگرسیون لجستیک روی برچسب هم‌زمان کلیولند را تغییر می‌دهد و بیانگر اثر درمانی یا علّی نیست."
         ),
-        "chart_x_title": "سهم در لگاریتم شانس (Δz)",
+        "chart_x_title": "سهم در لگاریتم شانس / خروجی مدل (Δz)",
         "chart_caption": "▲ مقادیر مثبت Δz (قرمز) احتمال تخمینی را افزایش و ▼ مقادیر منفی Δz (سبز آبی) احتمال را کاهش می‌دهند.",
         "col_feature": "ویژگی",
         "col_value": "مقدار",
@@ -351,9 +362,36 @@ def _fresh_profile() -> dict[str, Any]:
     return {col: None for col in ALL_13_COLS}
 
 
+_LABEL_TO_CODE: dict[str, dict[str, int | None]] = {}
+for _lang_code in ("en", "fa"):
+    for _col_name, _code_map in OPTION_LABELS[_lang_code].items():
+        _rev = _LABEL_TO_CODE.setdefault(_col_name, {})
+        for _opt_code, _opt_label in _code_map.items():
+            _rev[str(_opt_label)] = None if _opt_code == UNKNOWN_SENTINEL else int(_opt_code)
+
+_MODE_LABEL_TO_CODE: dict[str, str] = {
+    "full_13": "full_13",
+    "non_invasive_11": "non_invasive_11",
+    TEXT["en"]["mode_full"]: "full_13",
+    TEXT["fa"]["mode_full"]: "full_13",
+    TEXT["en"]["mode_ni"]: "non_invasive_11",
+    TEXT["fa"]["mode_ni"]: "non_invasive_11",
+}
+
+
+def _canonical_mode(val: Any) -> str:
+    if isinstance(val, str):
+        mapped = _MODE_LABEL_TO_CODE.get(val)
+        if mapped in ("full_13", "non_invasive_11"):
+            return mapped
+    return "non_invasive_11" if val == "non_invasive_11" else "full_13"
+
+
 def _canonical_val(col: str, val: Any) -> Any:
     if val is None or val == UNKNOWN_SENTINEL:
         return None
+    if isinstance(val, str) and val in _LABEL_TO_CODE.get(col, {}):
+        return _LABEL_TO_CODE[col][val]
     if col == "oldpeak":
         return float(val)
     return int(val)
@@ -372,7 +410,33 @@ def _sync_widget_to_profile(col: str) -> None:
     profile = st.session_state.setdefault("profile_state", _fresh_profile())
     key = f"input_{col}"
     if key in st.session_state:
-        profile[col] = _canonical_val(col, st.session_state[key])
+        canon = _canonical_val(col, st.session_state[key])
+        profile[col] = canon
+        if isinstance(st.session_state[key], str) and st.session_state[key] != UNKNOWN_SENTINEL:
+            st.session_state[key] = _to_widget_val(col, canon)
+
+
+def _on_mode_change() -> None:
+    canon = _canonical_mode(st.session_state.get("mode_choice"))
+    st.session_state["canonical_mode_choice"] = canon
+    st.session_state["mode_choice"] = canon
+
+
+def _on_lang_change() -> None:
+    """Re-assign localized selectbox & radio widget keys so Streamlit re-serializes labels."""
+    canon_mode = _canonical_mode(
+        st.session_state.get("canonical_mode_choice", st.session_state.get("mode_choice", "full_13"))
+    )
+    st.session_state["canonical_mode_choice"] = canon_mode
+    st.session_state["mode_choice"] = canon_mode
+    profile = st.session_state.get("profile_state") or _fresh_profile()
+    for col in ("sex", "cp", "fbs", "restecg", "exang", "slope"):
+        st.session_state[f"input_{col}"] = _to_widget_val(col, profile.get(col))
+    for col in ("ca", "thal"):
+        if canon_mode == "full_13":
+            st.session_state[f"input_{col}"] = _to_widget_val(col, profile.get(col))
+        else:
+            st.session_state.pop(f"input_{col}", None)
 
 
 def _hydrate_widget(col: str) -> None:
@@ -409,6 +473,7 @@ def init_state() -> None:
         st.session_state["app_initialized"] = True
         st.session_state["lang"] = "en"
         st.session_state["mode_choice"] = "full_13"
+        st.session_state["canonical_mode_choice"] = "full_13"
         st.session_state["profile_state"] = _fresh_profile()
         st.session_state["profile_origin"] = "fresh"
         st.session_state["active_preset_id"] = None
@@ -418,17 +483,28 @@ def init_state() -> None:
         st.session_state["last_prediction_mode"] = None
         st.session_state["last_prediction_z"] = None
         st.session_state["last_whatif_probability"] = None
-        st.session_state["whatif_baseline_sig"] = None
+        st.session_state["last_whatif_inputs"] = None
+        st.session_state["last_whatif_mode"] = None
+        st.session_state["whatif_overrides"] = {}
+        st.session_state["whatif_manual_mask_invasive"] = False
+        st.session_state["whatif_baseline_values"] = {}
+        st.session_state["whatif_can_toggle_invasive"] = False
     elif "profile_state" not in st.session_state:
         st.session_state["profile_state"] = _fresh_profile()
     for col in ALL_13_COLS:
         st.session_state["profile_state"].setdefault(col, None)
+    st.session_state.setdefault("canonical_mode_choice", "full_13")
     st.session_state.setdefault("profile_origin", "fresh")
     st.session_state.setdefault("active_preset_id", None)
     st.session_state.setdefault("sample_snapshot", None)
     st.session_state.setdefault("edited_sample_fields", [])
     st.session_state.setdefault("last_whatif_probability", None)
-    st.session_state.setdefault("whatif_baseline_sig", None)
+    st.session_state.setdefault("last_whatif_inputs", None)
+    st.session_state.setdefault("last_whatif_mode", None)
+    st.session_state.setdefault("whatif_overrides", {})
+    st.session_state.setdefault("whatif_manual_mask_invasive", False)
+    st.session_state.setdefault("whatif_baseline_values", {})
+    st.session_state.setdefault("whatif_can_toggle_invasive", False)
 
 
 def apply_preset(preset_id: str) -> None:
@@ -437,11 +513,13 @@ def apply_preset(preset_id: str) -> None:
     expected_mode = preset["expected_mode"]
     snapshot = {col: _canonical_val(col, val) for col, val in preset["inputs"].items()}
     st.session_state["profile_state"] = dict(snapshot)
+    st.session_state["canonical_mode_choice"] = expected_mode
     st.session_state["mode_choice"] = expected_mode
     st.session_state["profile_origin"] = "sample"
     st.session_state["active_preset_id"] = preset_id
     st.session_state["sample_snapshot"] = snapshot
     st.session_state["edited_sample_fields"] = []
+    _clear_whatif_state()
     for col in ALL_13_COLS:
         key = f"input_{col}"
         if expected_mode != "full_13" and col in ("ca", "thal"):
@@ -452,7 +530,10 @@ def apply_preset(preset_id: str) -> None:
 
 def _clear_whatif_state() -> None:
     st.session_state["last_whatif_probability"] = None
-    st.session_state["whatif_baseline_sig"] = None
+    st.session_state["last_whatif_inputs"] = None
+    st.session_state["last_whatif_mode"] = None
+    st.session_state["whatif_overrides"] = {}
+    st.session_state["whatif_manual_mask_invasive"] = False
     for key in (
         "whatif_trestbps",
         "whatif_chol",
@@ -463,6 +544,34 @@ def _clear_whatif_state() -> None:
         st.session_state.pop(key, None)
 
 
+def _on_whatif_slider_change(col: str) -> None:
+    """Record only deliberately changed What-If slider overrides; drop if back at baseline."""
+    overrides = st.session_state.setdefault("whatif_overrides", {})
+    val = st.session_state.get(f"whatif_{col}")
+    base_vals = st.session_state.get("whatif_baseline_values") or {}
+    base_val = base_vals.get(col)
+    if val is None:
+        overrides.pop(col, None)
+        return
+    if col == "oldpeak":
+        norm: int | float = round(float(val), 1)
+        is_same = base_val is not None and abs(norm - float(base_val)) < 1e-9
+    else:
+        norm = int(round(float(val)))
+        is_same = base_val is not None and norm == int(round(float(base_val)))
+    if is_same:
+        overrides.pop(col, None)
+    else:
+        overrides[col] = norm
+
+
+def _on_whatif_mask_change() -> None:
+    if st.session_state.get("whatif_can_toggle_invasive", False):
+        st.session_state["whatif_manual_mask_invasive"] = bool(
+            st.session_state.get("whatif_mask_invasive", False)
+        )
+
+
 def _reset_whatif_sliders() -> None:
     """Callback scheduling What-If slider resync to the current baseline."""
     _clear_whatif_state()
@@ -471,6 +580,7 @@ def _reset_whatif_sliders() -> None:
 def reset_profile() -> None:
     """Callback clearing all clinical inputs, sample provenance, and cached results."""
     st.session_state["profile_state"] = _fresh_profile()
+    st.session_state["canonical_mode_choice"] = "full_13"
     st.session_state["mode_choice"] = "full_13"
     st.session_state["profile_origin"] = "fresh"
     st.session_state["active_preset_id"] = None
@@ -609,6 +719,22 @@ def render_model_card(engine_spec: dict[str, Any], lang: str) -> None:
     def _f3(v: float | None) -> str:
         return "N/A" if v is None else f"{v:.3f}"
 
+    def _fpct1(v: float | None) -> str:
+        return "N/A" if v is None else f"{v:.1%}"
+
+    def _fmt_cv_cell(obj: dict[str, Any] | None) -> str:
+        if not isinstance(obj, dict):
+            return "N/A"
+        return f"`{_f3(obj.get('mean'))} ± {_f3(obj.get('std'))}`"
+
+    def _fmt_cv_rng_cell(obj: dict[str, Any] | None) -> str:
+        if not isinstance(obj, dict):
+            return "N/A"
+        rng = obj.get("fold_range_95")
+        if isinstance(rng, list) and len(rng) == 2 and rng[0] is not None and rng[1] is not None:
+            return f"`{_f3(obj.get('mean'))} ± {_f3(obj.get('std'))}` (`[{float(rng[0]):.3f}, {float(rng[1]):.3f}]`)"
+        return _fmt_cv_cell(obj)
+
     def _f4_boot(v: float | None, boot_block: dict[str, Any] | None, metric_key: str) -> str:
         if v is None:
             return "N/A"
@@ -620,72 +746,91 @@ def render_model_card(engine_spec: dict[str, Any], lang: str) -> None:
         return f"{v:.4f}"
 
     st.subheader(t["card_internal_heading"])
-    st.caption(t["card_fold_range_note"])
-    cols = st.columns(2)
-    for col_widget, (mode_key, title) in zip(
-        cols,
-        [("full_13", t["mode_badge_full"]), ("non_invasive_11", t["mode_badge_ni"])],
-    ):
-        m = engine_spec["models"][mode_key]
-        meta = m["metadata"]
-        rep = meta["cv_10x5_repeated"]
-        nested = meta.get("cv_10x5_nested")
-        t61 = meta["test_61"]
-        t61_boot = t61.get("bootstrap_ci")
-        with col_widget:
-            st.markdown(f"**{title}** — `C = {meta['C']}` (`{len(m['coef'])}` {t['card_out_features']})")
-            ap_rep = rep.get("average_precision", rep["pr_auc"])
-            ap_nested = nested.get("average_precision", nested["pr_auc"]) if nested else None
-            ap_test = t61.get("average_precision", t61["pr_auc"])
-            nested_col = f" {t['card_col_nested_cv']} |" if nested else ""
-            sep_col = "---|" if nested else ""
+    has_any_internal_meta = any(
+        isinstance(engine_spec["models"][mk].get("metadata"), dict)
+        and "cv_10x5_repeated" in engine_spec["models"][mk]["metadata"]
+        and "test_61" in engine_spec["models"][mk]["metadata"]
+        for mk in ("full_13", "non_invasive_11")
+    )
+    if not has_any_internal_meta:
+        st.info(t["card_optional_meta_missing"])
+    else:
+        st.caption(t["card_fold_range_note"])
+        cols = st.columns(2)
+        for col_widget, (mode_key, title) in zip(
+            cols,
+            [("full_13", t["mode_badge_full"]), ("non_invasive_11", t["mode_badge_ni"])],
+        ):
+            m = engine_spec["models"][mode_key]
+            meta = m.get("metadata") or {}
+            rep = meta.get("cv_10x5_repeated")
+            t61 = meta.get("test_61")
+            if not isinstance(rep, dict) or not isinstance(t61, dict):
+                with col_widget:
+                    st.markdown(f"**{title}** (`{len(m['coef'])}` {t['card_out_features']})")
+                    st.info(t["card_optional_meta_missing"])
+                continue
+            nested = meta.get("cv_10x5_nested")
+            t61_boot = t61.get("bootstrap_ci")
+            with col_widget:
+                st.markdown(f"**{title}** — `C = {meta['C']}` (`{len(m['coef'])}` {t['card_out_features']})")
+                ap_rep = resolve_ap_metric(rep, f"{mode_key}.cv_10x5_repeated", required=True)
+                ap_nested = (
+                    resolve_ap_metric(nested, f"{mode_key}.cv_10x5_nested", required=True)
+                    if isinstance(nested, dict)
+                    else None
+                )
+                ap_test = resolve_ap_metric(t61, f"{mode_key}.test_61", required=True)
+                nested_col = f" {t['card_col_nested_cv']} |" if nested else ""
+                sep_col = "---|" if nested else ""
 
-            def _nested_cell(metric: str) -> str:
-                if not nested:
-                    return ""
-                src = ap_nested if metric == "ap" else nested[metric]
-                return f" `{src['mean']:.3f} ± {src['std']:.3f}` (`[{src['fold_range_95'][0]:.3f}, {src['fold_range_95'][1]:.3f}]`) |"
+                def _nested_cell(metric: str, *, _nested: dict[str, Any] | None = nested, _ap_nested: Any = ap_nested) -> str:
+                    if not _nested:
+                        return ""
+                    src = _ap_nested if metric == "ap" else _nested.get(metric)
+                    return f" {_fmt_cv_rng_cell(src)} |"
 
-            st.markdown(
-                f"""
+                st.markdown(
+                    f"""
 | {t['card_col_metric']} |{nested_col} {t['card_col_rep_cv']} | {t['card_col_test61']} |
 |---|---|---|{sep_col}
-| {t['card_metric_auc']} |{_nested_cell('roc_auc')} `{rep['roc_auc']['mean']:.3f} ± {rep['roc_auc']['std']:.3f}` (`[{rep['roc_auc']['fold_range_95'][0]:.3f}, {rep['roc_auc']['fold_range_95'][1]:.3f}]`) | `{_f4_boot(t61['roc_auc'], t61_boot, 'roc_auc')}` |
-| {t['card_metric_prauc']} |{_nested_cell('ap')} `{ap_rep['mean']:.3f} ± {ap_rep['std']:.3f}` | `{_f4_boot(ap_test, t61_boot, 'average_precision')}` |
-| {t['card_metric_brier']} |{_nested_cell('brier')} `{rep['brier']['mean']:.3f} ± {rep['brier']['std']:.3f}` | `{_f4_boot(t61['brier'], t61_boot, 'brier')}` |
-| {t['card_metric_ece']} |{_nested_cell('ece_10bin')} `{rep['ece_10bin']['mean']:.3f} ± {rep['ece_10bin']['std']:.3f}` | `{t61['ece_10bin']:.4f}` |
-| {t['card_metric_logloss']} |{_nested_cell('log_loss')} `{rep['log_loss']['mean']:.3f} ± {rep['log_loss']['std']:.3f}` | `{t61['log_loss']:.4f}` |
+| {t['card_metric_auc']} |{_nested_cell('roc_auc')} {_fmt_cv_rng_cell(rep.get('roc_auc'))} | `{_f4_boot(t61.get('roc_auc'), t61_boot, 'roc_auc')}` |
+| {t['card_metric_prauc']} |{_nested_cell('ap')} {_fmt_cv_cell(ap_rep)} | `{_f4_boot(ap_test, t61_boot, 'average_precision')}` |
+| {t['card_metric_brier']} |{_nested_cell('brier')} {_fmt_cv_cell(rep.get('brier'))} | `{_f4_boot(t61.get('brier'), t61_boot, 'brier')}` |
+| {t['card_metric_ece']} |{_nested_cell('ece_10bin')} {_fmt_cv_cell(rep.get('ece_10bin'))} | `{_f4(t61.get('ece_10bin'))}` |
+| {t['card_metric_logloss']} |{_nested_cell('log_loss')} {_fmt_cv_cell(rep.get('log_loss'))} | `{_f4(t61.get('log_loss'))}` |
 """
-            )
-            th05 = t61.get("threshold_0_5")
-            if isinstance(th05, dict):
-                sens = th05["sensitivity"]
-                spec = th05["specificity"]
-                ppv = th05["ppv"]
-                npv = th05["npv"]
-                if sens.get("ci_95") and spec.get("ci_95"):
+                )
+                th05 = t61.get("threshold_0_5")
+                if isinstance(th05, dict):
+                    sens = th05["sensitivity"]
+                    spec = th05["specificity"]
+                    ppv = th05["ppv"]
+                    npv = th05["npv"]
+                    if sens.get("ci_95") and spec.get("ci_95"):
+                        st.caption(
+                            t["card_th05_fmt"].format(
+                                sk=sens["numerator"],
+                                sn=sens["denominator"],
+                                slo=sens["ci_95"][0],
+                                shi=sens["ci_95"][1],
+                                pk=spec["numerator"],
+                                pn=spec["denominator"],
+                                plo=spec["ci_95"][0],
+                                phi=spec["ci_95"][1],
+                                ppvk=ppv["numerator"],
+                                ppvn=ppv["denominator"],
+                                npvk=npv["numerator"],
+                                npvn=npv["denominator"],
+                            )
+                        )
+                if "cv_5fold_train_auc" in meta and "cv_5fold_train_std" in meta:
                     st.caption(
-                        t["card_th05_fmt"].format(
-                            sk=sens["numerator"],
-                            sn=sens["denominator"],
-                            slo=sens["ci_95"][0],
-                            shi=sens["ci_95"][1],
-                            pk=spec["numerator"],
-                            pn=spec["denominator"],
-                            plo=spec["ci_95"][0],
-                            phi=spec["ci_95"][1],
-                            ppvk=ppv["numerator"],
-                            ppvn=ppv["denominator"],
-                            npvk=npv["numerator"],
-                            npvn=npv["denominator"],
+                        t["card_train_cv_fmt"].format(
+                            mean=meta["cv_5fold_train_auc"],
+                            std=meta["cv_5fold_train_std"],
                         )
                     )
-            st.caption(
-                t["card_train_cv_fmt"].format(
-                    mean=meta["cv_5fold_train_auc"],
-                    std=meta["cv_5fold_train_std"],
-                )
-            )
 
     ext = engine_spec.get("metadata", {}).get("external_validation")
     if ext:
@@ -715,10 +860,10 @@ def render_model_card(engine_spec: dict[str, Any], lang: str) -> None:
             else:
                 elig_str = "N/A"
             lines.append(
-                f"| {cohort_name} | {c['n']} (`{c['prevalence']:.1%}`) | "
+                f"| {cohort_name} | {c['n']} (`{_fpct1(c.get('prevalence'))}`) | "
                 f"`{_f4(raw.get('roc_auc'))}` / `{_f4(raw.get('ece_10bin'))}` | "
                 f"`{cln_auc}` / `{_f4(cln.get('ece_10bin'))}` | "
-                f"{elig_str} | `{_f3(cln.get('mean_pred_prob'))}` / `{c['prevalence']:.3f}` |"
+                f"{elig_str} | `{_f3(cln.get('mean_pred_prob'))}` / `{_f3(c.get('prevalence'))}` |"
             )
         st.markdown("\n".join(lines))
         st.caption(t["card_external_note"])
@@ -741,7 +886,6 @@ def _active_engine():
 
 def main() -> None:
     init_state()
-    engine = _active_engine()
 
     top_left, top_right = st.columns([3, 1])
     with top_right:
@@ -751,6 +895,7 @@ def main() -> None:
             format_func=lambda code: "English" if code == "en" else "فارسی",
             horizontal=True,
             key="lang",
+            on_change=_on_lang_change,
         )
 
     inject_rtl_css(lang)
@@ -762,6 +907,19 @@ def main() -> None:
         st.caption(t["subtitle"])
 
     st.warning(t["disclaimer"])
+
+    try:
+        engine = _active_engine()
+    except (ValidationError, OSError, ValueError) as exc:
+        st.session_state["last_prediction_probability"] = None
+        st.session_state["last_prediction_mode"] = None
+        st.session_state["last_prediction_z"] = None
+        _clear_whatif_state()
+        st.error(
+            t["model_load_error_fmt"].format(error=exc),
+            icon=":material/error:",
+        )
+        return
 
     tab_assess, tab_card = st.tabs([t["tab_assess"], t["tab_card"]])
 
@@ -791,7 +949,10 @@ def main() -> None:
             format_func=lambda m: t["mode_full"] if m == "full_13" else t["mode_ni"],
             horizontal=True,
             key="mode_choice",
+            on_change=_on_mode_change,
         )
+        mode_choice = _canonical_mode(mode_choice)
+        st.session_state["canonical_mode_choice"] = mode_choice
 
         st.subheader(t["inputs_heading"])
         profile = st.session_state["profile_state"]
@@ -943,8 +1104,8 @@ def main() -> None:
                     on_change=_sync_widget_to_profile,
                     args=("thal",),
                 )
-                ca = None if ca_raw == UNKNOWN_SENTINEL else int(ca_raw)
-                thal = None if thal_raw == UNKNOWN_SENTINEL else int(thal_raw)
+                ca = _canonical_val("ca", ca_raw)
+                thal = _canonical_val("thal", thal_raw)
                 profile["ca"] = ca
                 profile["thal"] = thal
             else:
@@ -956,17 +1117,17 @@ def main() -> None:
 
         profile.update(
             {
-                "age": None if age is None else int(age),
-                "sex": None if sex is None else int(sex),
-                "cp": None if cp is None else int(cp),
-                "trestbps": None if trestbps is None else int(trestbps),
-                "chol": None if chol is None else int(chol),
-                "fbs": None if fbs is None else int(fbs),
-                "restecg": None if restecg is None else int(restecg),
-                "thalach": None if thalach is None else int(thalach),
-                "exang": None if exang is None else int(exang),
-                "oldpeak": None if oldpeak is None else float(oldpeak),
-                "slope": None if slope is None else int(slope),
+                "age": _canonical_val("age", age),
+                "sex": _canonical_val("sex", sex),
+                "cp": _canonical_val("cp", cp),
+                "trestbps": _canonical_val("trestbps", trestbps),
+                "chol": _canonical_val("chol", chol),
+                "fbs": _canonical_val("fbs", fbs),
+                "restecg": _canonical_val("restecg", restecg),
+                "thalach": _canonical_val("thalach", thalach),
+                "exang": _canonical_val("exang", exang),
+                "oldpeak": _canonical_val("oldpeak", oldpeak),
+                "slope": _canonical_val("slope", slope),
             }
         )
 
@@ -1012,21 +1173,9 @@ def main() -> None:
                 )
             )
         else:
-            inputs: dict[str, Any] = {
-                "age": age,
-                "sex": sex,
-                "cp": cp,
-                "trestbps": trestbps,
-                "chol": chol,
-                "fbs": fbs,
-                "restecg": restecg,
-                "thalach": thalach,
-                "exang": exang,
-                "oldpeak": oldpeak,
-                "slope": slope,
-                "ca": ca,
-                "thal": thal,
-            }
+            inputs: dict[str, Any] = {col: profile[col] for col in CORE_11_COLS}
+            inputs["ca"] = ca
+            inputs["thal"] = thal
 
             requested_mode = "auto" if mode_choice == "full_13" else "non_invasive_11"
             try:
@@ -1112,22 +1261,46 @@ def main() -> None:
                 render_contributions_chart(result, lang)
                 st.caption(t["chart_caption"])
 
-                # Interactive What-If Sensitivity Explorer (mirrors Android Explain tab)
+                # Interactive What-If Sensitivity Explorer (shared override contract with Android)
                 can_toggle_invasive = (
                     mode_choice == "full_13"
                     and inputs["ca"] is not None
                     and inputs["thal"] is not None
                 )
-                baseline_sig = (mode_choice, tuple((col, inputs[col]) for col in ALL_13_COLS))
-                if st.session_state.get("whatif_baseline_sig") != baseline_sig:
-                    st.session_state["whatif_baseline_sig"] = baseline_sig
-                    st.session_state["whatif_trestbps"] = int(round(float(inputs["trestbps"])))
-                    st.session_state["whatif_chol"] = int(round(float(inputs["chol"])))
-                    st.session_state["whatif_thalach"] = int(round(float(inputs["thalach"])))
-                    st.session_state["whatif_oldpeak"] = float(inputs["oldpeak"])
-                    st.session_state["whatif_mask_invasive"] = not can_toggle_invasive
-                elif not can_toggle_invasive:
-                    st.session_state["whatif_mask_invasive"] = True
+                overrides: dict[str, int | float] = st.session_state.setdefault(
+                    "whatif_overrides", {}
+                )
+                st.session_state["whatif_baseline_values"] = {
+                    "trestbps": int(round(float(inputs["trestbps"]))),
+                    "chol": int(round(float(inputs["chol"]))),
+                    "thalach": int(round(float(inputs["thalach"]))),
+                    "oldpeak": float(inputs["oldpeak"]),
+                }
+                st.session_state["whatif_can_toggle_invasive"] = can_toggle_invasive
+
+                st.session_state["whatif_trestbps"] = int(
+                    overrides["trestbps"]
+                    if "trestbps" in overrides
+                    else round(float(inputs["trestbps"]))
+                )
+                st.session_state["whatif_chol"] = int(
+                    overrides["chol"]
+                    if "chol" in overrides
+                    else round(float(inputs["chol"]))
+                )
+                st.session_state["whatif_thalach"] = int(
+                    overrides["thalach"]
+                    if "thalach" in overrides
+                    else round(float(inputs["thalach"]))
+                )
+                st.session_state["whatif_oldpeak"] = float(
+                    overrides["oldpeak"]
+                    if "oldpeak" in overrides
+                    else float(inputs["oldpeak"])
+                )
+                st.session_state["whatif_mask_invasive"] = (
+                    not can_toggle_invasive
+                ) or bool(st.session_state.get("whatif_manual_mask_invasive", False))
 
                 with st.expander(t["whatif_heading"], expanded=False):
                     st.caption(t["whatif_subtitle"])
@@ -1139,6 +1312,8 @@ def main() -> None:
                             max_value=int(NUMERIC_BOUNDS["trestbps"][1]),
                             step=1,
                             key="whatif_trestbps",
+                            on_change=_on_whatif_slider_change,
+                            args=("trestbps",),
                         )
                         wi_chol = st.slider(
                             t["chol"],
@@ -1146,6 +1321,8 @@ def main() -> None:
                             max_value=int(NUMERIC_BOUNDS["chol"][1]),
                             step=1,
                             key="whatif_chol",
+                            on_change=_on_whatif_slider_change,
+                            args=("chol",),
                         )
                     with wc2:
                         wi_thalach = st.slider(
@@ -1154,6 +1331,8 @@ def main() -> None:
                             max_value=int(NUMERIC_BOUNDS["thalach"][1]),
                             step=1,
                             key="whatif_thalach",
+                            on_change=_on_whatif_slider_change,
+                            args=("thalach",),
                         )
                         wi_oldpeak = st.slider(
                             t["oldpeak"],
@@ -1161,21 +1340,26 @@ def main() -> None:
                             max_value=float(NUMERIC_BOUNDS["oldpeak"][1]),
                             step=0.1,
                             key="whatif_oldpeak",
+                            on_change=_on_whatif_slider_change,
+                            args=("oldpeak",),
                         )
                     wi_mask = st.checkbox(
                         t["whatif_mask_invasive"],
                         disabled=not can_toggle_invasive,
                         key="whatif_mask_invasive",
+                        on_change=_on_whatif_mask_change,
                     )
                     if not can_toggle_invasive:
                         st.caption(t["whatif_mask_disabled"])
 
                     sim_inputs = dict(inputs)
-                    sim_inputs["trestbps"] = wi_trestbps
-                    sim_inputs["chol"] = wi_chol
-                    sim_inputs["thalach"] = wi_thalach
-                    sim_inputs["oldpeak"] = wi_oldpeak
-                    effective_mask = (not can_toggle_invasive) or bool(wi_mask)
+                    sim_inputs["trestbps"] = int(overrides["trestbps"]) if "trestbps" in overrides else int(inputs["trestbps"])
+                    sim_inputs["chol"] = int(overrides["chol"]) if "chol" in overrides else int(inputs["chol"])
+                    sim_inputs["thalach"] = int(overrides["thalach"]) if "thalach" in overrides else int(inputs["thalach"])
+                    sim_inputs["oldpeak"] = float(overrides["oldpeak"]) if "oldpeak" in overrides else float(inputs["oldpeak"])
+                    effective_mask = (not can_toggle_invasive) or bool(
+                        st.session_state.get("whatif_manual_mask_invasive", False)
+                    )
                     if effective_mask:
                         sim_inputs["ca"] = None
                         sim_inputs["thal"] = None
@@ -1190,19 +1374,28 @@ def main() -> None:
                         )
                     sim_result = engine.predict(sim_inputs, mode=sim_req_mode, validate=True)
                     st.session_state["last_whatif_probability"] = sim_result.probability
+                    st.session_state["last_whatif_inputs"] = {
+                        c.feature: c.used_value for c in sim_result.contributions
+                    }
+                    st.session_state["last_whatif_mode"] = sim_result.mode
                     delta_pct = (sim_result.probability - result.probability) * 100.0
                     sm1, sm2, sm3 = st.columns(3)
                     sm1.metric(t["whatif_baseline"], f"{result.probability:.1%}")
                     sm2.metric(
                         t["whatif_simulated"],
                         f"{sim_result.probability:.1%}",
-                        delta=f"{delta_pct:+.1f} pp",
+                        delta=f"{delta_pct:+.1f} {t['whatif_pp_unit']}",
                     )
                     sm3.button(
                         t["whatif_reset"],
                         key="btn_whatif_reset",
                         on_click=_reset_whatif_sliders,
                     )
+                    base_badge = t["mode_badge_full"] if result.mode == "full_13" else t["mode_badge_ni"]
+                    sim_badge = t["mode_badge_full"] if sim_result.mode == "full_13" else t["mode_badge_ni"]
+                    st.caption(t["whatif_models_fmt"].format(base=base_badge, sim=sim_badge))
+                    if sim_result.mode != result.mode:
+                        st.caption(t["whatif_mode_diff_note"])
                     st.caption(t["whatif_non_causal_note"])
 
                 with st.expander(t["caveat_title"]):

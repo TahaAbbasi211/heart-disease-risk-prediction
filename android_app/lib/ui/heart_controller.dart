@@ -63,15 +63,18 @@ class HeartController extends ChangeNotifier {
 
   final Map<String, FieldValidationIssue> _fieldErrors =
       <String, FieldValidationIssue>{};
+  final Map<String, String> _lastFieldTexts = <String, String>{
+    'age': '',
+    'trestbps': '',
+    'chol': '',
+    'thalach': '',
+    'oldpeak': '',
+  };
   PredictionResult? _result;
 
-  // What-If interactive sensitivity state
-  double _whatIfTrestbps = kDefaultInputs['trestbps']!;
-  double _whatIfChol = kDefaultInputs['chol']!;
-  double _whatIfThalach = kDefaultInputs['thalach']!;
-  double _whatIfOldpeak = kDefaultInputs['oldpeak']!;
-  bool _whatIfMaskInvasive = false;
-  bool _whatIfCustomized = false;
+  // What-If interactive sensitivity state (only modified overrides are stored)
+  final Map<String, double> _whatIfOverrides = <String, double>{};
+  bool _whatIfManualMaskInvasive = false;
   PredictionResult? _whatIfResult;
 
   HeartModel? get model => _model;
@@ -129,11 +132,56 @@ class HeartController extends ChangeNotifier {
       _result != null &&
       _result!.mode == kModeNonInvasive11;
 
-  double get whatIfTrestbps => _whatIfTrestbps;
-  double get whatIfChol => _whatIfChol;
-  double get whatIfThalach => _whatIfThalach;
-  double get whatIfOldpeak => _whatIfOldpeak;
-  bool get whatIfMaskInvasive => _whatIfMaskInvasive;
+  double _baselineWhatIfDefault(String col) {
+    final isDecimal = col == 'oldpeak';
+    final ctrl = _ctrlFor(col);
+    final parsed =
+        parseLocalizedNumber(ctrl.text, allowDecimal: isDecimal) ??
+            kDefaultInputs[col]!;
+    final b = kNumericBounds[col]!;
+    return parsed.clamp(b.min, b.max).toDouble();
+  }
+
+  TextEditingController _ctrlFor(String col) {
+    switch (col) {
+      case 'age':
+        return ageCtrl;
+      case 'trestbps':
+        return trestbpsCtrl;
+      case 'chol':
+        return cholCtrl;
+      case 'thalach':
+        return thalachCtrl;
+      case 'oldpeak':
+        return oldpeakCtrl;
+      default:
+        throw ArgumentError.value(col, 'col', 'Unknown text controller field');
+    }
+  }
+
+  static double _normalizeWhatIfVal(String col, double val) {
+    final b = kNumericBounds[col]!;
+    final clamped = val.clamp(b.min, b.max).toDouble();
+    if (col == 'oldpeak') {
+      return (clamped * 10.0).round() / 10.0;
+    }
+    return clamped.roundToDouble();
+  }
+
+  double get whatIfTrestbps =>
+      _whatIfOverrides['trestbps'] ?? _baselineWhatIfDefault('trestbps');
+  double get whatIfChol =>
+      _whatIfOverrides['chol'] ?? _baselineWhatIfDefault('chol');
+  double get whatIfThalach =>
+      _whatIfOverrides['thalach'] ?? _baselineWhatIfDefault('thalach');
+  double get whatIfOldpeak =>
+      _whatIfOverrides['oldpeak'] ?? _baselineWhatIfDefault('oldpeak');
+  Map<String, double> get whatIfOverrides =>
+      Map<String, double>.unmodifiable(_whatIfOverrides);
+  bool get isWhatIfInvasiveForced => !canToggleWhatIfInvasive;
+  bool get whatIfManualMaskInvasive => _whatIfManualMaskInvasive;
+  bool get whatIfMaskInvasive =>
+      !canToggleWhatIfInvasive || _whatIfManualMaskInvasive;
   bool get canToggleWhatIfInvasive =>
       _modeChoice == kModeFull13 && _ca != null && _thal != null;
   PredictionResult? get whatIfResult => _whatIfResult;
@@ -150,7 +198,13 @@ class HeartController extends ChangeNotifier {
   }
 
   static String _fmtNum(String col, double val) {
-    if (col == 'oldpeak') return val.toStringAsFixed(1);
+    if (col == 'oldpeak') {
+      final r1 = (val * 10.0).roundToDouble() / 10.0;
+      if ((val - r1).abs() > 1e-6) {
+        return val.toString();
+      }
+      return val.toStringAsFixed(1);
+    }
     return val.toStringAsFixed(0);
   }
 
@@ -162,6 +216,10 @@ class HeartController extends ChangeNotifier {
 
   void _handleTextChange(String col) {
     if (_suppressListeners) return;
+    final currentText = _ctrlFor(col).text;
+    // Ignore pure cursor / selection changes that do not alter text content.
+    if (_lastFieldTexts[col] == currentText) return;
+    _lastFieldTexts[col] = currentText;
     _touchedFields.add(col);
     recompute();
   }
@@ -169,11 +227,6 @@ class HeartController extends ChangeNotifier {
   void setModeChoice(String mode) {
     if (_modeChoice == mode) return;
     _modeChoice = mode;
-    if (!canToggleWhatIfInvasive) {
-      _whatIfMaskInvasive = true;
-    } else if (!_whatIfCustomized) {
-      _whatIfMaskInvasive = false;
-    }
     recompute();
   }
 
@@ -216,22 +269,12 @@ class HeartController extends ChangeNotifier {
   void setCa(double? v) {
     _ca = v;
     _touchedFields.add('ca');
-    if (!canToggleWhatIfInvasive) {
-      _whatIfMaskInvasive = true;
-    } else if (!_whatIfCustomized) {
-      _whatIfMaskInvasive = false;
-    }
     recompute();
   }
 
   void setThal(double? v) {
     _thal = v;
     _touchedFields.add('thal');
-    if (!canToggleWhatIfInvasive) {
-      _whatIfMaskInvasive = true;
-    } else if (!_whatIfCustomized) {
-      _whatIfMaskInvasive = false;
-    }
     recompute();
   }
 
@@ -244,6 +287,11 @@ class HeartController extends ChangeNotifier {
       cholCtrl.text = _fmtNum('chol', p['chol']!);
       thalachCtrl.text = _fmtNum('thalach', p['thalach']!);
       oldpeakCtrl.text = _fmtNum('oldpeak', p['oldpeak']!);
+      _lastFieldTexts['age'] = ageCtrl.text;
+      _lastFieldTexts['trestbps'] = trestbpsCtrl.text;
+      _lastFieldTexts['chol'] = cholCtrl.text;
+      _lastFieldTexts['thalach'] = thalachCtrl.text;
+      _lastFieldTexts['oldpeak'] = oldpeakCtrl.text;
       _sex = p['sex'];
       _cp = p['cp'];
       _fbs = p['fbs'];
@@ -258,8 +306,8 @@ class HeartController extends ChangeNotifier {
       _profileOrigin = ProfileOrigin.sample;
       _editedSampleFields = const <String>[];
       _touchedFields.clear();
-      _whatIfCustomized = false;
-      _syncWhatIfFromBaseline();
+      _whatIfOverrides.clear();
+      _whatIfManualMaskInvasive = false;
     } finally {
       _suppressListeners = false;
     }
@@ -275,6 +323,7 @@ class HeartController extends ChangeNotifier {
       cholCtrl.clear();
       thalachCtrl.clear();
       oldpeakCtrl.clear();
+      _lastFieldTexts.updateAll((_, _) => '');
       _sex = null;
       _cp = null;
       _fbs = null;
@@ -289,13 +338,24 @@ class HeartController extends ChangeNotifier {
       _profileOrigin = ProfileOrigin.fresh;
       _editedSampleFields = const <String>[];
       _touchedFields.clear();
-      _whatIfCustomized = false;
+      _whatIfOverrides.clear();
+      _whatIfManualMaskInvasive = false;
       _result = null;
       _whatIfResult = null;
     } finally {
       _suppressListeners = false;
     }
     recompute();
+  }
+
+  void _applyWhatIfSliderOverride(String col, double rawVal) {
+    final norm = _normalizeWhatIfVal(col, rawVal);
+    final base = _baselineWhatIfDefault(col);
+    if ((norm - base).abs() < 1e-9) {
+      _whatIfOverrides.remove(col);
+    } else {
+      _whatIfOverrides[col] = norm;
+    }
   }
 
   void updateWhatIf({
@@ -306,32 +366,31 @@ class HeartController extends ChangeNotifier {
     bool? maskInvasive,
   }) {
     if (hasErrors || _result == null) {
+      _whatIfOverrides.clear();
+      _whatIfManualMaskInvasive = false;
       _whatIfResult = null;
       notifyListeners();
       return;
     }
-    _whatIfCustomized = true;
-    if (trestbps != null) _whatIfTrestbps = trestbps;
-    if (chol != null) _whatIfChol = chol;
-    if (thalach != null) _whatIfThalach = thalach;
-    if (oldpeak != null) _whatIfOldpeak = oldpeak;
-    if (maskInvasive != null) {
-      _whatIfMaskInvasive = canToggleWhatIfInvasive ? maskInvasive : true;
-    } else if (!canToggleWhatIfInvasive) {
-      _whatIfMaskInvasive = true;
+    if (trestbps != null) _applyWhatIfSliderOverride('trestbps', trestbps);
+    if (chol != null) _applyWhatIfSliderOverride('chol', chol);
+    if (thalach != null) _applyWhatIfSliderOverride('thalach', thalach);
+    if (oldpeak != null) _applyWhatIfSliderOverride('oldpeak', oldpeak);
+    if (maskInvasive != null && canToggleWhatIfInvasive) {
+      _whatIfManualMaskInvasive = maskInvasive;
     }
     _recomputeWhatIfOnly();
     notifyListeners();
   }
 
   void resetWhatIf() {
-    _whatIfCustomized = false;
+    _whatIfOverrides.clear();
+    _whatIfManualMaskInvasive = false;
     if (hasErrors || _result == null) {
       _whatIfResult = null;
       notifyListeners();
       return;
     }
-    _syncWhatIfFromBaseline();
     _recomputeWhatIfOnly();
     notifyListeners();
   }
@@ -376,27 +435,6 @@ class HeartController extends ChangeNotifier {
       return null;
     }
     return val;
-  }
-
-  void _syncWhatIfFromBaseline() {
-    _whatIfTrestbps =
-        (parseLocalizedNumber(trestbpsCtrl.text, allowDecimal: false) ??
-                kDefaultInputs['trestbps']!)
-            .clamp(kNumericBounds['trestbps']!.min, kNumericBounds['trestbps']!.max);
-    _whatIfChol =
-        (parseLocalizedNumber(cholCtrl.text, allowDecimal: false) ??
-                kDefaultInputs['chol']!)
-            .clamp(kNumericBounds['chol']!.min, kNumericBounds['chol']!.max);
-    _whatIfThalach =
-        (parseLocalizedNumber(thalachCtrl.text, allowDecimal: false) ??
-                kDefaultInputs['thalach']!)
-            .clamp(kNumericBounds['thalach']!.min, kNumericBounds['thalach']!.max);
-    _whatIfOldpeak =
-        (parseLocalizedNumber(oldpeakCtrl.text, allowDecimal: true) ??
-                kDefaultInputs['oldpeak']!)
-            .clamp(kNumericBounds['oldpeak']!.min, kNumericBounds['oldpeak']!.max);
-    _whatIfMaskInvasive =
-        _modeChoice == kModeNonInvasive11 || _ca == null || _thal == null;
   }
 
   void _updateProvenance() {
@@ -507,16 +545,14 @@ class HeartController extends ChangeNotifier {
       // Invalidate every derived prediction and What-If artifact simultaneously.
       _result = null;
       _whatIfResult = null;
-      _whatIfCustomized = false;
+      _whatIfOverrides.clear();
+      _whatIfManualMaskInvasive = false;
       notifyListeners();
       return;
     }
     final requestedMode =
         _modeChoice == kModeFull13 ? kModeAuto : kModeNonInvasive11;
     _result = mdl.predict(inputs, mode: requestedMode, validate: true);
-    if (!_whatIfCustomized) {
-      _syncWhatIfFromBaseline();
-    }
     _recomputeWhatIfOnly(baselineInputs: inputs);
     notifyListeners();
   }
@@ -528,14 +564,11 @@ class HeartController extends ChangeNotifier {
     if (base == null) return;
 
     final sim = Map<String, double?>.from(base);
-    sim['trestbps'] = _whatIfTrestbps;
-    sim['chol'] = _whatIfChol;
-    sim['thalach'] = _whatIfThalach;
-    sim['oldpeak'] = _whatIfOldpeak;
-    final bool effectiveMask =
-        !canToggleWhatIfInvasive || _whatIfMaskInvasive;
+    for (final entry in _whatIfOverrides.entries) {
+      sim[entry.key] = entry.value;
+    }
+    final bool effectiveMask = whatIfMaskInvasive;
     if (effectiveMask) {
-      _whatIfMaskInvasive = true;
       sim['ca'] = null;
       sim['thal'] = null;
     }
@@ -580,7 +613,8 @@ class HeartController extends ChangeNotifier {
       case 'ca':
         return v.toStringAsFixed(0);
       case 'oldpeak':
-        return v.toStringAsFixed(1);
+        final r1 = (v * 10.0).roundToDouble() / 10.0;
+        return (v - r1).abs() > 1e-6 ? v.toStringAsFixed(2) : v.toStringAsFixed(1);
       default:
         return v.toStringAsFixed(0);
     }

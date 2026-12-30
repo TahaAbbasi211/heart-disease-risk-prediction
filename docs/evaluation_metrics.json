@@ -1,14 +1,32 @@
 {
   "provenance": {
-    "heart_csv_sha256": "22e12756ee58fc33015f0439de96acca9244c426374ee3086f87066d7c83eed7",
-    "config_fingerprint": "fe57285f22106afc83b152ec1051ad04b1aeba39d691dc02682210302e900e9e",
+    "heart_csv_sha256": "e81973d3356c231ed8903aab16f5faa72d9679eb8ef6dc98a602b25df3f5d23d",
+    "config_fingerprint": "0630830ee4e8f3a0f8f7148aa2d4ab1aad03ca7cca440ad2d361e0dcf12ef17d",
     "sklearn_version": "1.6.1",
     "best_c_map": {
       "full_13": 1.0,
       "non_invasive_11": 0.1
     },
     "model_evaluated": "non_invasive_11",
-    "fingerprint": "212ce9fa5483aec028eda542283af82f36adabb45fa31abd4705ee44bc4cc599"
+    "external_cohorts": {
+      "hungarian": {
+        "filename": "processed.hungarian.data",
+        "n_rows": 294,
+        "normalized_sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796"
+      },
+      "switzerland": {
+        "filename": "processed.switzerland.data",
+        "n_rows": 123,
+        "normalized_sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314"
+      },
+      "va": {
+        "filename": "processed.va.data",
+        "n_rows": 200,
+        "normalized_sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f"
+      }
+    },
+    "heart_csv_raw_sha256": "22e12756ee58fc33015f0439de96acca9244c426374ee3086f87066d7c83eed7",
+    "fingerprint": "60440fe32c151c3f4a773b8902ef40d63a7ec54a3432eeebf212bf519a748b2f"
   },
   "metric_definitions": {
     "target_label": "Cross-sectional concurrent UCI angiographic stenosis label (num > 0) at evaluation time; contains no temporal follow-up horizon for predicting future heart disease onset.",
@@ -21,7 +39,8 @@
       "n_resamples": 2000,
       "seed": 42,
       "ci_level": 0.95
-    }
+    },
+    "content_sha256": "Canonical JSON SHA-256 checksum over report scientific contents (excluding 'content_sha256'); detects accidental edits or number drift, and is NOT a cryptographic anti-tampering signature."
   },
   "dataset": {
     "cleveland_n": 303,
@@ -33,7 +52,9 @@
     "cleveland_raw_audit": {
       "source_name": "processed.cleveland.data",
       "origin": "local_cleveland_raw",
-      "sha256": "13f2c7cc1ebfc284ead179a49d04ef4935ede24cff35452bf19a8eb643c7a8af",
+      "sha256": "a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8",
+      "normalized_sha256": "a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8",
+      "raw_sha256": "13f2c7cc1ebfc284ead179a49d04ef4935ede24cff35452bf19a8eb643c7a8af",
       "n_rows": 303,
       "n_raw_cols": 14,
       "columns": [
@@ -115,7 +136,19 @@
       },
       "out_of_bounds_after_zero_clean": {},
       "invalid_categorical_codes": {},
-      "heart_csv_sha256": "22e12756ee58fc33015f0439de96acca9244c426374ee3086f87066d7c83eed7",
+      "official_identity": {
+        "manifest_version": 1,
+        "cohort_key": "cleveland",
+        "center": "Cleveland Clinic Foundation",
+        "source": "https://archive.ics.uci.edu/dataset/45/heart+disease",
+        "doi": "10.24432/C52P4X",
+        "expected_n_rows": 303,
+        "expected_normalized_sha256": "a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8",
+        "actual_normalized_sha256": "a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8",
+        "verified_official_identity": true
+      },
+      "heart_csv_sha256": "e81973d3356c231ed8903aab16f5faa72d9679eb8ef6dc98a602b25df3f5d23d",
+      "heart_csv_raw_sha256": "22e12756ee58fc33015f0439de96acca9244c426374ee3086f87066d7c83eed7",
       "reproduces_heart_csv_exact": true,
       "max_abs_diff_vs_heart_csv": 0.0
     }
@@ -1002,6 +1035,1842 @@
       ]
     }
   },
+  "test_61_auto_route": {
+    "n_total": 61,
+    "n_routed": 61,
+    "n_excluded_missing_core_11": 0,
+    "coverage_pct": 100.0,
+    "excluded_row_indices": [],
+    "missing_core_11_by_col": {
+      "age": 0,
+      "trestbps": 0,
+      "chol": 0,
+      "thalach": 0,
+      "oldpeak": 0,
+      "sex": 0,
+      "cp": 0,
+      "fbs": 0,
+      "restecg": 0,
+      "exang": 0,
+      "slope": 0
+    },
+    "route_counts": {
+      "full_13": 57,
+      "non_invasive_11": 4
+    },
+    "route_reasons": {
+      "both_ca_and_thal_observed": 57,
+      "ca_missing_only": 3,
+      "thal_missing_only": 1,
+      "both_ca_and_thal_missing": 0
+    },
+    "evaluation": {
+      "n": 61,
+      "n_pos": 28,
+      "n_neg": 33,
+      "prevalence": 0.45901639344262296,
+      "mean_pred_prob": 0.5075806518433535,
+      "roc_auc": 0.9686147186147187,
+      "average_precision": 0.9653467773924825,
+      "pr_auc": 0.9653467773924825,
+      "brier": 0.07854622671124273,
+      "ece_10bin": 0.10176660332395386,
+      "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+      "log_loss": 0.261146754737564,
+      "recall": 0.9285714285714286,
+      "precision": 0.8666666666666667,
+      "f1": 0.896551724137931,
+      "accuracy": 0.9016393442622951,
+      "confusion_matrix": {
+        "tn": 29,
+        "fp": 4,
+        "fn": 2,
+        "tp": 26
+      },
+      "threshold_0_5": {
+        "cutoff": 0.5,
+        "sensitivity": {
+          "numerator": 26,
+          "denominator": 28,
+          "estimate": 0.9285714285714286,
+          "ci_95": [
+            0.7735463743160095,
+            0.9801879358846942
+          ]
+        },
+        "specificity": {
+          "numerator": 29,
+          "denominator": 33,
+          "estimate": 0.8787878787878788,
+          "ci_95": [
+            0.7267449482892476,
+            0.9518383869058644
+          ]
+        },
+        "ppv": {
+          "numerator": 26,
+          "denominator": 30,
+          "estimate": 0.8666666666666667,
+          "ci_95": [
+            0.703186733179637,
+            0.9469034451594526
+          ]
+        },
+        "npv": {
+          "numerator": 29,
+          "denominator": 31,
+          "estimate": 0.9354838709677419,
+          "ci_95": [
+            0.7928136326370188,
+            0.9821252164780854
+          ]
+        }
+      },
+      "bootstrap_ci": {
+        "method": "record_level_percentile_bootstrap",
+        "ci_level": 0.95,
+        "seed": 42,
+        "n_bootstrap_requested": 2000,
+        "n_bootstrap_valid_roc_auc": 2000,
+        "n_bootstrap_valid_average_precision": 2000,
+        "n_bootstrap_valid_brier": 2000,
+        "roc_auc": {
+          "ci_95": [
+            0.9268010931411962,
+            0.9966666666666666
+          ],
+          "std": 0.01848681569788964,
+          "n_valid": 2000
+        },
+        "average_precision": {
+          "ci_95": [
+            0.9115698635097328,
+            0.9964733657049188
+          ],
+          "std": 0.021921754201315268,
+          "n_valid": 2000
+        },
+        "brier": {
+          "ci_95": [
+            0.04475129000549548,
+            0.11851192125436455
+          ],
+          "std": 0.019457628280362273,
+          "n_valid": 2000
+        }
+      },
+      "reliability_10bin": [
+        {
+          "bin": "0.0-0.1",
+          "bin_lower": 0.0,
+          "bin_upper": 0.1,
+          "count": 14,
+          "mean_pred_prob": 0.043188330653294235,
+          "observed_freq": 0.0,
+          "abs_gap": 0.043188330653294235
+        },
+        {
+          "bin": "0.1-0.2",
+          "bin_lower": 0.1,
+          "bin_upper": 0.2,
+          "count": 7,
+          "mean_pred_prob": 0.14726906507155604,
+          "observed_freq": 0.0,
+          "abs_gap": 0.14726906507155604
+        },
+        {
+          "bin": "0.2-0.3",
+          "bin_lower": 0.2,
+          "bin_upper": 0.3,
+          "count": 3,
+          "mean_pred_prob": 0.23650155664738967,
+          "observed_freq": 0.3333333333333333,
+          "abs_gap": 0.09683177668594364
+        },
+        {
+          "bin": "0.3-0.4",
+          "bin_lower": 0.3,
+          "bin_upper": 0.4,
+          "count": 5,
+          "mean_pred_prob": 0.3480407646865673,
+          "observed_freq": 0.0,
+          "abs_gap": 0.3480407646865673
+        },
+        {
+          "bin": "0.4-0.5",
+          "bin_lower": 0.4,
+          "bin_upper": 0.5,
+          "count": 2,
+          "mean_pred_prob": 0.462414787481237,
+          "observed_freq": 0.5,
+          "abs_gap": 0.03758521251876301
+        },
+        {
+          "bin": "0.5-0.6",
+          "bin_lower": 0.5,
+          "bin_upper": 0.6,
+          "count": 1,
+          "mean_pred_prob": 0.5078695131739305,
+          "observed_freq": 1.0,
+          "abs_gap": 0.4921304868260695
+        },
+        {
+          "bin": "0.6-0.7",
+          "bin_lower": 0.6,
+          "bin_upper": 0.7,
+          "count": 3,
+          "mean_pred_prob": 0.6637109123998647,
+          "observed_freq": 0.3333333333333333,
+          "abs_gap": 0.33037757906653137
+        },
+        {
+          "bin": "0.7-0.8",
+          "bin_lower": 0.7,
+          "bin_upper": 0.8,
+          "count": 4,
+          "mean_pred_prob": 0.7312118935074671,
+          "observed_freq": 0.75,
+          "abs_gap": 0.01878810649253293
+        },
+        {
+          "bin": "0.8-0.9",
+          "bin_lower": 0.8,
+          "bin_upper": 0.9,
+          "count": 5,
+          "mean_pred_prob": 0.8436469274646872,
+          "observed_freq": 0.8,
+          "abs_gap": 0.043646927464687124
+        },
+        {
+          "bin": "0.9-1.0",
+          "bin_lower": 0.9,
+          "bin_upper": 1.0,
+          "count": 17,
+          "mean_pred_prob": 0.9594280675137206,
+          "observed_freq": 1.0,
+          "abs_gap": 0.04057193248627944
+        }
+      ]
+    },
+    "stratified_comparison": {
+      "invasive_observed": {
+        "n": 57,
+        "auto_route": {
+          "n": 57,
+          "n_pos": 28,
+          "n_neg": 29,
+          "prevalence": 0.49122807017543857,
+          "mean_pred_prob": 0.5287585465717871,
+          "roc_auc": 0.9655172413793104,
+          "average_precision": 0.9660580149458254,
+          "pr_auc": 0.9660580149458254,
+          "brier": 0.08031895754968552,
+          "ece_10bin": 0.09446631920892073,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.2626265367342456,
+          "recall": 0.9285714285714286,
+          "precision": 0.8666666666666667,
+          "f1": 0.896551724137931,
+          "accuracy": 0.8947368421052632,
+          "confusion_matrix": {
+            "tn": 25,
+            "fp": 4,
+            "fn": 2,
+            "tp": 26
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 26,
+              "denominator": 28,
+              "estimate": 0.9285714285714286,
+              "ci_95": [
+                0.7735463743160095,
+                0.9801879358846942
+              ]
+            },
+            "specificity": {
+              "numerator": 25,
+              "denominator": 29,
+              "estimate": 0.8620689655172413,
+              "ci_95": [
+                0.6944100627964798,
+                0.9450256003588804
+              ]
+            },
+            "ppv": {
+              "numerator": 26,
+              "denominator": 30,
+              "estimate": 0.8666666666666667,
+              "ci_95": [
+                0.703186733179637,
+                0.9469034451594526
+              ]
+            },
+            "npv": {
+              "numerator": 25,
+              "denominator": 27,
+              "estimate": 0.9259259259259259,
+              "ci_95": [
+                0.7663040731697686,
+                0.9794453459390113
+              ]
+            }
+          },
+          "bootstrap_ci": {
+            "method": "record_level_percentile_bootstrap",
+            "ci_level": 0.95,
+            "seed": 42,
+            "n_bootstrap_requested": 2000,
+            "n_bootstrap_valid_roc_auc": 2000,
+            "n_bootstrap_valid_average_precision": 2000,
+            "n_bootstrap_valid_brier": 2000,
+            "roc_auc": {
+              "ci_95": [
+                0.9174825913762695,
+                0.9950620324758257
+              ],
+              "std": 0.02041640616608212,
+              "n_valid": 2000
+            },
+            "average_precision": {
+              "ci_95": [
+                0.9132477911943562,
+                0.9960268618555224
+              ],
+              "std": 0.02178583385487666,
+              "n_valid": 2000
+            },
+            "brier": {
+              "ci_95": [
+                0.04475697887516079,
+                0.12529373817121808
+              ],
+              "std": 0.020764545878550866,
+              "n_valid": 2000
+            }
+          },
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 14,
+              "mean_pred_prob": 0.043188330653294235,
+              "observed_freq": 0.0,
+              "abs_gap": 0.043188330653294235
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 4,
+              "mean_pred_prob": 0.14779258639514342,
+              "observed_freq": 0.0,
+              "abs_gap": 0.14779258639514342
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 3,
+              "mean_pred_prob": 0.23650155664738967,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.09683177668594364
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 4,
+              "mean_pred_prob": 0.3391835813751127,
+              "observed_freq": 0.0,
+              "abs_gap": 0.3391835813751127
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 2,
+              "mean_pred_prob": 0.462414787481237,
+              "observed_freq": 0.5,
+              "abs_gap": 0.03758521251876301
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 1,
+              "mean_pred_prob": 0.5078695131739305,
+              "observed_freq": 1.0,
+              "abs_gap": 0.4921304868260695
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 3,
+              "mean_pred_prob": 0.6637109123998647,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.33037757906653137
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 4,
+              "mean_pred_prob": 0.7312118935074671,
+              "observed_freq": 0.75,
+              "abs_gap": 0.01878810649253293
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 5,
+              "mean_pred_prob": 0.8436469274646872,
+              "observed_freq": 0.8,
+              "abs_gap": 0.043646927464687124
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 17,
+              "mean_pred_prob": 0.9594280675137206,
+              "observed_freq": 1.0,
+              "abs_gap": 0.04057193248627944
+            }
+          ]
+        },
+        "standalone_full_13_pipeline": {
+          "n": 57,
+          "n_pos": 28,
+          "n_neg": 29,
+          "prevalence": 0.49122807017543857,
+          "mean_pred_prob": 0.5287585465717871,
+          "roc_auc": 0.9655172413793104,
+          "average_precision": 0.9660580149458254,
+          "pr_auc": 0.9660580149458254,
+          "brier": 0.08031895754968552,
+          "ece_10bin": 0.09446631920892073,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.2626265367342456,
+          "recall": 0.9285714285714286,
+          "precision": 0.8666666666666667,
+          "f1": 0.896551724137931,
+          "accuracy": 0.8947368421052632,
+          "confusion_matrix": {
+            "tn": 25,
+            "fp": 4,
+            "fn": 2,
+            "tp": 26
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 26,
+              "denominator": 28,
+              "estimate": 0.9285714285714286,
+              "ci_95": [
+                0.7735463743160095,
+                0.9801879358846942
+              ]
+            },
+            "specificity": {
+              "numerator": 25,
+              "denominator": 29,
+              "estimate": 0.8620689655172413,
+              "ci_95": [
+                0.6944100627964798,
+                0.9450256003588804
+              ]
+            },
+            "ppv": {
+              "numerator": 26,
+              "denominator": 30,
+              "estimate": 0.8666666666666667,
+              "ci_95": [
+                0.703186733179637,
+                0.9469034451594526
+              ]
+            },
+            "npv": {
+              "numerator": 25,
+              "denominator": 27,
+              "estimate": 0.9259259259259259,
+              "ci_95": [
+                0.7663040731697686,
+                0.9794453459390113
+              ]
+            }
+          },
+          "bootstrap_ci": {
+            "method": "record_level_percentile_bootstrap",
+            "ci_level": 0.95,
+            "seed": 42,
+            "n_bootstrap_requested": 2000,
+            "n_bootstrap_valid_roc_auc": 2000,
+            "n_bootstrap_valid_average_precision": 2000,
+            "n_bootstrap_valid_brier": 2000,
+            "roc_auc": {
+              "ci_95": [
+                0.9174825913762695,
+                0.9950620324758257
+              ],
+              "std": 0.02041640616608212,
+              "n_valid": 2000
+            },
+            "average_precision": {
+              "ci_95": [
+                0.9132477911943562,
+                0.9960268618555224
+              ],
+              "std": 0.02178583385487666,
+              "n_valid": 2000
+            },
+            "brier": {
+              "ci_95": [
+                0.04475697887516079,
+                0.12529373817121808
+              ],
+              "std": 0.020764545878550866,
+              "n_valid": 2000
+            }
+          },
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 14,
+              "mean_pred_prob": 0.043188330653294235,
+              "observed_freq": 0.0,
+              "abs_gap": 0.043188330653294235
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 4,
+              "mean_pred_prob": 0.1477925863951434,
+              "observed_freq": 0.0,
+              "abs_gap": 0.1477925863951434
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 3,
+              "mean_pred_prob": 0.2365015566473897,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.09683177668594362
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 4,
+              "mean_pred_prob": 0.3391835813751126,
+              "observed_freq": 0.0,
+              "abs_gap": 0.3391835813751126
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 2,
+              "mean_pred_prob": 0.462414787481237,
+              "observed_freq": 0.5,
+              "abs_gap": 0.03758521251876301
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 1,
+              "mean_pred_prob": 0.5078695131739304,
+              "observed_freq": 1.0,
+              "abs_gap": 0.49213048682606964
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 3,
+              "mean_pred_prob": 0.6637109123998647,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.33037757906653137
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 4,
+              "mean_pred_prob": 0.7312118935074672,
+              "observed_freq": 0.75,
+              "abs_gap": 0.01878810649253282
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 5,
+              "mean_pred_prob": 0.8436469274646872,
+              "observed_freq": 0.8,
+              "abs_gap": 0.043646927464687124
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 17,
+              "mean_pred_prob": 0.9594280675137206,
+              "observed_freq": 1.0,
+              "abs_gap": 0.04057193248627944
+            }
+          ]
+        },
+        "standalone_non_invasive_11_pipeline": {
+          "n": 57,
+          "n_pos": 28,
+          "n_neg": 29,
+          "prevalence": 0.49122807017543857,
+          "mean_pred_prob": 0.4886492594302969,
+          "roc_auc": 0.9532019704433498,
+          "average_precision": 0.9462272107191051,
+          "pr_auc": 0.9462272107191051,
+          "brier": 0.10717511433225883,
+          "ece_10bin": 0.1602638138930207,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.3629032904873864,
+          "recall": 0.8571428571428571,
+          "precision": 0.8888888888888888,
+          "f1": 0.8727272727272727,
+          "accuracy": 0.8771929824561403,
+          "confusion_matrix": {
+            "tn": 26,
+            "fp": 3,
+            "fn": 4,
+            "tp": 24
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 24,
+              "denominator": 28,
+              "estimate": 0.8571428571428571,
+              "ci_95": [
+                0.685101978364747,
+                0.9430099468025059
+              ]
+            },
+            "specificity": {
+              "numerator": 26,
+              "denominator": 29,
+              "estimate": 0.896551724137931,
+              "ci_95": [
+                0.736149189092262,
+                0.9641851086493229
+              ]
+            },
+            "ppv": {
+              "numerator": 24,
+              "denominator": 27,
+              "estimate": 0.8888888888888888,
+              "ci_95": [
+                0.7194219918172017,
+                0.9614796517169016
+              ]
+            },
+            "npv": {
+              "numerator": 26,
+              "denominator": 30,
+              "estimate": 0.8666666666666667,
+              "ci_95": [
+                0.703186733179637,
+                0.9469034451594526
+              ]
+            }
+          },
+          "bootstrap_ci": {
+            "method": "record_level_percentile_bootstrap",
+            "ci_level": 0.95,
+            "seed": 42,
+            "n_bootstrap_requested": 2000,
+            "n_bootstrap_valid_roc_auc": 2000,
+            "n_bootstrap_valid_average_precision": 2000,
+            "n_bootstrap_valid_brier": 2000,
+            "roc_auc": {
+              "ci_95": [
+                0.8920434180514825,
+                0.9926108374384236
+              ],
+              "std": 0.02617814863239032,
+              "n_valid": 2000
+            },
+            "average_precision": {
+              "ci_95": [
+                0.8675440780864957,
+                0.9932222396980183
+              ],
+              "std": 0.033610999226114054,
+              "n_valid": 2000
+            },
+            "brier": {
+              "ci_95": [
+                0.077546100419955,
+                0.1416591160261043
+              ],
+              "std": 0.016531606461822702,
+              "n_valid": 2000
+            }
+          },
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 4,
+              "mean_pred_prob": 0.0857534399569757,
+              "observed_freq": 0.0,
+              "abs_gap": 0.0857534399569757
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 11,
+              "mean_pred_prob": 0.15099977613719326,
+              "observed_freq": 0.0,
+              "abs_gap": 0.15099977613719326
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 4,
+              "mean_pred_prob": 0.2547390764414913,
+              "observed_freq": 0.0,
+              "abs_gap": 0.2547390764414913
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 4,
+              "mean_pred_prob": 0.36776374665288963,
+              "observed_freq": 0.0,
+              "abs_gap": 0.36776374665288963
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 7,
+              "mean_pred_prob": 0.4426127124189869,
+              "observed_freq": 0.5714285714285714,
+              "abs_gap": 0.12881585900958448
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 5,
+              "mean_pred_prob": 0.5773445769029041,
+              "observed_freq": 0.8,
+              "abs_gap": 0.22265542309709596
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 4,
+              "mean_pred_prob": 0.6246111958384172,
+              "observed_freq": 0.75,
+              "abs_gap": 0.12538880416158282
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 6,
+              "mean_pred_prob": 0.7416514147874693,
+              "observed_freq": 0.8333333333333334,
+              "abs_gap": 0.09168191854586405
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 8,
+              "mean_pred_prob": 0.8423996680725321,
+              "observed_freq": 1.0,
+              "abs_gap": 0.15760033192746792
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 4,
+              "mean_pred_prob": 0.9216056774265505,
+              "observed_freq": 1.0,
+              "abs_gap": 0.07839432257344947
+            }
+          ]
+        }
+      },
+      "invasive_missing": {
+        "n": 4,
+        "auto_route": {
+          "n": 4,
+          "n_pos": 0,
+          "n_neg": 4,
+          "prevalence": 0.0,
+          "mean_pred_prob": 0.20579565196317617,
+          "roc_auc": null,
+          "average_precision": null,
+          "pr_auc": null,
+          "brier": 0.053284812263433366,
+          "ece_10bin": 0.20579565196317615,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.2400598612848519,
+          "recall": null,
+          "precision": null,
+          "f1": null,
+          "accuracy": 1.0,
+          "confusion_matrix": {
+            "tn": 4,
+            "fp": 0,
+            "fn": 0,
+            "tp": 0
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 0,
+              "denominator": 0,
+              "estimate": null,
+              "ci_95": null,
+              "undefined_reason": "Zero denominator (n == 0)."
+            },
+            "specificity": {
+              "numerator": 4,
+              "denominator": 4,
+              "estimate": 1.0,
+              "ci_95": [
+                0.5101091635454027,
+                1.0
+              ]
+            },
+            "ppv": {
+              "numerator": 0,
+              "denominator": 0,
+              "estimate": null,
+              "ci_95": null,
+              "undefined_reason": "Zero denominator (n == 0)."
+            },
+            "npv": {
+              "numerator": 4,
+              "denominator": 4,
+              "estimate": 1.0,
+              "ci_95": [
+                0.5101091635454027,
+                1.0
+              ]
+            }
+          },
+          "bootstrap_ci": null,
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 3,
+              "mean_pred_prob": 0.14657103664010623,
+              "observed_freq": 0.0,
+              "abs_gap": 0.14657103664010623
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 1,
+              "mean_pred_prob": 0.3834694979323859,
+              "observed_freq": 0.0,
+              "abs_gap": 0.3834694979323859
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            }
+          ],
+          "undefined_reasons": {
+            "roc_auc": "Undefined on single-class subset (requires both positive and negative outcomes).",
+            "average_precision": "Undefined on single-class subset (requires both positive and negative outcomes).",
+            "pr_auc": "Undefined on single-class subset (requires both positive and negative outcomes). (legacy alias for average_precision_score).",
+            "recall": "No positive cases (tp + fn == 0).",
+            "precision": "No positive predictions at 0.5 threshold (tp + fp == 0)."
+          }
+        },
+        "standalone_full_13_pipeline": {
+          "n": 4,
+          "n_pos": 0,
+          "n_neg": 4,
+          "prevalence": 0.0,
+          "mean_pred_prob": 0.15813683268219458,
+          "roc_auc": null,
+          "average_precision": null,
+          "pr_auc": null,
+          "brier": 0.07154234990862672,
+          "ece_10bin": 0.15813683268219456,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.21531806550644894,
+          "recall": null,
+          "precision": 0.0,
+          "f1": 0.0,
+          "accuracy": 0.75,
+          "confusion_matrix": {
+            "tn": 3,
+            "fp": 1,
+            "fn": 0,
+            "tp": 0
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 0,
+              "denominator": 0,
+              "estimate": null,
+              "ci_95": null,
+              "undefined_reason": "Zero denominator (n == 0)."
+            },
+            "specificity": {
+              "numerator": 3,
+              "denominator": 4,
+              "estimate": 0.75,
+              "ci_95": [
+                0.30064184258240184,
+                0.9544127391902995
+              ]
+            },
+            "ppv": {
+              "numerator": 0,
+              "denominator": 1,
+              "estimate": 0.0,
+              "ci_95": [
+                0.0,
+                0.7934506856227626
+              ]
+            },
+            "npv": {
+              "numerator": 3,
+              "denominator": 3,
+              "estimate": 1.0,
+              "ci_95": [
+                0.4385029682449546,
+                1.0
+              ]
+            }
+          },
+          "bootstrap_ci": null,
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 3,
+              "mean_pred_prob": 0.03361287901166821,
+              "observed_freq": 0.0,
+              "abs_gap": 0.03361287901166821
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 1,
+              "mean_pred_prob": 0.5317086936937736,
+              "observed_freq": 0.0,
+              "abs_gap": 0.5317086936937736
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            }
+          ],
+          "undefined_reasons": {
+            "roc_auc": "Undefined on single-class subset (requires both positive and negative outcomes).",
+            "average_precision": "Undefined on single-class subset (requires both positive and negative outcomes).",
+            "pr_auc": "Undefined on single-class subset (requires both positive and negative outcomes). (legacy alias for average_precision_score).",
+            "recall": "No positive cases (tp + fn == 0)."
+          }
+        },
+        "standalone_non_invasive_11_pipeline": {
+          "n": 4,
+          "n_pos": 0,
+          "n_neg": 4,
+          "prevalence": 0.0,
+          "mean_pred_prob": 0.20579565196317615,
+          "roc_auc": null,
+          "average_precision": null,
+          "pr_auc": null,
+          "brier": 0.053284812263433366,
+          "ece_10bin": 0.20579565196317617,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.24005986128485196,
+          "recall": null,
+          "precision": null,
+          "f1": null,
+          "accuracy": 1.0,
+          "confusion_matrix": {
+            "tn": 4,
+            "fp": 0,
+            "fn": 0,
+            "tp": 0
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 0,
+              "denominator": 0,
+              "estimate": null,
+              "ci_95": null,
+              "undefined_reason": "Zero denominator (n == 0)."
+            },
+            "specificity": {
+              "numerator": 4,
+              "denominator": 4,
+              "estimate": 1.0,
+              "ci_95": [
+                0.5101091635454027,
+                1.0
+              ]
+            },
+            "ppv": {
+              "numerator": 0,
+              "denominator": 0,
+              "estimate": null,
+              "ci_95": null,
+              "undefined_reason": "Zero denominator (n == 0)."
+            },
+            "npv": {
+              "numerator": 4,
+              "denominator": 4,
+              "estimate": 1.0,
+              "ci_95": [
+                0.5101091635454027,
+                1.0
+              ]
+            }
+          },
+          "bootstrap_ci": null,
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 3,
+              "mean_pred_prob": 0.14657103664010626,
+              "observed_freq": 0.0,
+              "abs_gap": 0.14657103664010626
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 1,
+              "mean_pred_prob": 0.3834694979323859,
+              "observed_freq": 0.0,
+              "abs_gap": 0.3834694979323859
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 0,
+              "mean_pred_prob": null,
+              "observed_freq": null,
+              "abs_gap": null
+            }
+          ],
+          "undefined_reasons": {
+            "roc_auc": "Undefined on single-class subset (requires both positive and negative outcomes).",
+            "average_precision": "Undefined on single-class subset (requires both positive and negative outcomes).",
+            "pr_auc": "Undefined on single-class subset (requires both positive and negative outcomes). (legacy alias for average_precision_score).",
+            "recall": "No positive cases (tp + fn == 0).",
+            "precision": "No positive predictions at 0.5 threshold (tp + fp == 0)."
+          }
+        }
+      },
+      "all_routed": {
+        "n": 61,
+        "auto_route": {
+          "n": 61,
+          "n_pos": 28,
+          "n_neg": 33,
+          "prevalence": 0.45901639344262296,
+          "mean_pred_prob": 0.5075806518433535,
+          "roc_auc": 0.9686147186147187,
+          "average_precision": 0.9653467773924825,
+          "pr_auc": 0.9653467773924825,
+          "brier": 0.07854622671124273,
+          "ece_10bin": 0.10176660332395386,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.261146754737564,
+          "recall": 0.9285714285714286,
+          "precision": 0.8666666666666667,
+          "f1": 0.896551724137931,
+          "accuracy": 0.9016393442622951,
+          "confusion_matrix": {
+            "tn": 29,
+            "fp": 4,
+            "fn": 2,
+            "tp": 26
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 26,
+              "denominator": 28,
+              "estimate": 0.9285714285714286,
+              "ci_95": [
+                0.7735463743160095,
+                0.9801879358846942
+              ]
+            },
+            "specificity": {
+              "numerator": 29,
+              "denominator": 33,
+              "estimate": 0.8787878787878788,
+              "ci_95": [
+                0.7267449482892476,
+                0.9518383869058644
+              ]
+            },
+            "ppv": {
+              "numerator": 26,
+              "denominator": 30,
+              "estimate": 0.8666666666666667,
+              "ci_95": [
+                0.703186733179637,
+                0.9469034451594526
+              ]
+            },
+            "npv": {
+              "numerator": 29,
+              "denominator": 31,
+              "estimate": 0.9354838709677419,
+              "ci_95": [
+                0.7928136326370188,
+                0.9821252164780854
+              ]
+            }
+          },
+          "bootstrap_ci": {
+            "method": "record_level_percentile_bootstrap",
+            "ci_level": 0.95,
+            "seed": 42,
+            "n_bootstrap_requested": 2000,
+            "n_bootstrap_valid_roc_auc": 2000,
+            "n_bootstrap_valid_average_precision": 2000,
+            "n_bootstrap_valid_brier": 2000,
+            "roc_auc": {
+              "ci_95": [
+                0.9268010931411962,
+                0.9966666666666666
+              ],
+              "std": 0.01848681569788964,
+              "n_valid": 2000
+            },
+            "average_precision": {
+              "ci_95": [
+                0.9115698635097328,
+                0.9964733657049188
+              ],
+              "std": 0.021921754201315268,
+              "n_valid": 2000
+            },
+            "brier": {
+              "ci_95": [
+                0.04475129000549548,
+                0.11851192125436455
+              ],
+              "std": 0.019457628280362273,
+              "n_valid": 2000
+            }
+          },
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 14,
+              "mean_pred_prob": 0.043188330653294235,
+              "observed_freq": 0.0,
+              "abs_gap": 0.043188330653294235
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 7,
+              "mean_pred_prob": 0.14726906507155604,
+              "observed_freq": 0.0,
+              "abs_gap": 0.14726906507155604
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 3,
+              "mean_pred_prob": 0.23650155664738967,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.09683177668594364
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 5,
+              "mean_pred_prob": 0.3480407646865673,
+              "observed_freq": 0.0,
+              "abs_gap": 0.3480407646865673
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 2,
+              "mean_pred_prob": 0.462414787481237,
+              "observed_freq": 0.5,
+              "abs_gap": 0.03758521251876301
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 1,
+              "mean_pred_prob": 0.5078695131739305,
+              "observed_freq": 1.0,
+              "abs_gap": 0.4921304868260695
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 3,
+              "mean_pred_prob": 0.6637109123998647,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.33037757906653137
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 4,
+              "mean_pred_prob": 0.7312118935074671,
+              "observed_freq": 0.75,
+              "abs_gap": 0.01878810649253293
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 5,
+              "mean_pred_prob": 0.8436469274646872,
+              "observed_freq": 0.8,
+              "abs_gap": 0.043646927464687124
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 17,
+              "mean_pred_prob": 0.9594280675137206,
+              "observed_freq": 1.0,
+              "abs_gap": 0.04057193248627944
+            }
+          ]
+        },
+        "standalone_full_13_pipeline": {
+          "n": 61,
+          "n_pos": 28,
+          "n_neg": 33,
+          "prevalence": 0.45901639344262296,
+          "mean_pred_prob": 0.5044554833659123,
+          "roc_auc": 0.9664502164502166,
+          "average_precision": 0.9634351641401436,
+          "pr_auc": 0.9634351641401436,
+          "brier": 0.0797434422945341,
+          "ece_10bin": 0.08250600904893637,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.25952434189963597,
+          "recall": 0.9285714285714286,
+          "precision": 0.8387096774193549,
+          "f1": 0.8813559322033898,
+          "accuracy": 0.8852459016393442,
+          "confusion_matrix": {
+            "tn": 28,
+            "fp": 5,
+            "fn": 2,
+            "tp": 26
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 26,
+              "denominator": 28,
+              "estimate": 0.9285714285714286,
+              "ci_95": [
+                0.7735463743160095,
+                0.9801879358846942
+              ]
+            },
+            "specificity": {
+              "numerator": 28,
+              "denominator": 33,
+              "estimate": 0.8484848484848485,
+              "ci_95": [
+                0.6908012411955788,
+                0.9334954271839244
+              ]
+            },
+            "ppv": {
+              "numerator": 26,
+              "denominator": 31,
+              "estimate": 0.8387096774193549,
+              "ci_95": [
+                0.6736564604120674,
+                0.9290737555663471
+              ]
+            },
+            "npv": {
+              "numerator": 28,
+              "denominator": 30,
+              "estimate": 0.9333333333333333,
+              "ci_95": [
+                0.7867654163738308,
+                0.9815229762087295
+              ]
+            }
+          },
+          "bootstrap_ci": {
+            "method": "record_level_percentile_bootstrap",
+            "ci_level": 0.95,
+            "seed": 42,
+            "n_bootstrap_requested": 2000,
+            "n_bootstrap_valid_roc_auc": 2000,
+            "n_bootstrap_valid_average_precision": 2000,
+            "n_bootstrap_valid_brier": 2000,
+            "roc_auc": {
+              "ci_95": [
+                0.9225735614646905,
+                0.9956043956043956
+              ],
+              "std": 0.019157113735631594,
+              "n_valid": 2000
+            },
+            "average_precision": {
+              "ci_95": [
+                0.9095804511991072,
+                0.9954297947795933
+              ],
+              "std": 0.022454844152525695,
+              "n_valid": 2000
+            },
+            "brier": {
+              "ci_95": [
+                0.045006694452274384,
+                0.12075391040241533
+              ],
+              "std": 0.019766229894451533,
+              "n_valid": 2000
+            }
+          },
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 17,
+              "mean_pred_prob": 0.04149854506947787,
+              "observed_freq": 0.0,
+              "abs_gap": 0.04149854506947787
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 4,
+              "mean_pred_prob": 0.1477925863951434,
+              "observed_freq": 0.0,
+              "abs_gap": 0.1477925863951434
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 3,
+              "mean_pred_prob": 0.2365015566473897,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.09683177668594362
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 4,
+              "mean_pred_prob": 0.3391835813751126,
+              "observed_freq": 0.0,
+              "abs_gap": 0.3391835813751126
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 2,
+              "mean_pred_prob": 0.462414787481237,
+              "observed_freq": 0.5,
+              "abs_gap": 0.03758521251876301
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 2,
+              "mean_pred_prob": 0.519789103433852,
+              "observed_freq": 0.5,
+              "abs_gap": 0.019789103433851984
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 3,
+              "mean_pred_prob": 0.6637109123998647,
+              "observed_freq": 0.3333333333333333,
+              "abs_gap": 0.33037757906653137
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 4,
+              "mean_pred_prob": 0.7312118935074672,
+              "observed_freq": 0.75,
+              "abs_gap": 0.01878810649253282
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 5,
+              "mean_pred_prob": 0.8436469274646872,
+              "observed_freq": 0.8,
+              "abs_gap": 0.043646927464687124
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 17,
+              "mean_pred_prob": 0.9594280675137206,
+              "observed_freq": 1.0,
+              "abs_gap": 0.04057193248627944
+            }
+          ]
+        },
+        "standalone_non_invasive_11_pipeline": {
+          "n": 61,
+          "n_pos": 28,
+          "n_neg": 33,
+          "prevalence": 0.45901639344262296,
+          "mean_pred_prob": 0.4701014818914694,
+          "roc_auc": 0.9588744588744589,
+          "average_precision": 0.9462272107191051,
+          "pr_auc": 0.9462272107191051,
+          "brier": 0.10364132403266373,
+          "ece_10bin": 0.163249508192703,
+          "ece_definition": "10 equal-width bins over [0.0, 1.0]: bin 0 is [0.0, 0.1] inclusive; bins 1..9 are (lo, hi]; weighted average of |observed_freq - mean_pred_prob| by bin_count / N.",
+          "log_loss": 0.3548479836544334,
+          "recall": 0.8571428571428571,
+          "precision": 0.8888888888888888,
+          "f1": 0.8727272727272727,
+          "accuracy": 0.8852459016393442,
+          "confusion_matrix": {
+            "tn": 30,
+            "fp": 3,
+            "fn": 4,
+            "tp": 24
+          },
+          "threshold_0_5": {
+            "cutoff": 0.5,
+            "sensitivity": {
+              "numerator": 24,
+              "denominator": 28,
+              "estimate": 0.8571428571428571,
+              "ci_95": [
+                0.685101978364747,
+                0.9430099468025059
+              ]
+            },
+            "specificity": {
+              "numerator": 30,
+              "denominator": 33,
+              "estimate": 0.9090909090909091,
+              "ci_95": [
+                0.7642739435353026,
+                0.9685960584754184
+              ]
+            },
+            "ppv": {
+              "numerator": 24,
+              "denominator": 27,
+              "estimate": 0.8888888888888888,
+              "ci_95": [
+                0.7194219918172017,
+                0.9614796517169016
+              ]
+            },
+            "npv": {
+              "numerator": 30,
+              "denominator": 34,
+              "estimate": 0.8823529411764706,
+              "ci_95": [
+                0.7337915722962817,
+                0.9532855333511766
+              ]
+            }
+          },
+          "bootstrap_ci": {
+            "method": "record_level_percentile_bootstrap",
+            "ci_level": 0.95,
+            "seed": 42,
+            "n_bootstrap_requested": 2000,
+            "n_bootstrap_valid_roc_auc": 2000,
+            "n_bootstrap_valid_average_precision": 2000,
+            "n_bootstrap_valid_brier": 2000,
+            "roc_auc": {
+              "ci_95": [
+                0.9032205923248053,
+                0.9945066915655151
+              ],
+              "std": 0.023304456697065764,
+              "n_valid": 2000
+            },
+            "average_precision": {
+              "ci_95": [
+                0.8696043889384346,
+                0.9939014728760822
+              ],
+              "std": 0.03329439096624133,
+              "n_valid": 2000
+            },
+            "brier": {
+              "ci_95": [
+                0.07537092297707626,
+                0.13645636943124634
+              ],
+              "std": 0.015674597310472545,
+              "n_valid": 2000
+            }
+          },
+          "reliability_10bin": [
+            {
+              "bin": "0.0-0.1",
+              "bin_lower": 0.0,
+              "bin_upper": 0.1,
+              "count": 4,
+              "mean_pred_prob": 0.0857534399569757,
+              "observed_freq": 0.0,
+              "abs_gap": 0.0857534399569757
+            },
+            {
+              "bin": "0.1-0.2",
+              "bin_lower": 0.1,
+              "bin_upper": 0.2,
+              "count": 14,
+              "mean_pred_prob": 0.15005076053067462,
+              "observed_freq": 0.0,
+              "abs_gap": 0.15005076053067462
+            },
+            {
+              "bin": "0.2-0.3",
+              "bin_lower": 0.2,
+              "bin_upper": 0.3,
+              "count": 4,
+              "mean_pred_prob": 0.2547390764414913,
+              "observed_freq": 0.0,
+              "abs_gap": 0.2547390764414913
+            },
+            {
+              "bin": "0.3-0.4",
+              "bin_lower": 0.3,
+              "bin_upper": 0.4,
+              "count": 5,
+              "mean_pred_prob": 0.37090489690878886,
+              "observed_freq": 0.0,
+              "abs_gap": 0.37090489690878886
+            },
+            {
+              "bin": "0.4-0.5",
+              "bin_lower": 0.4,
+              "bin_upper": 0.5,
+              "count": 7,
+              "mean_pred_prob": 0.4426127124189869,
+              "observed_freq": 0.5714285714285714,
+              "abs_gap": 0.12881585900958448
+            },
+            {
+              "bin": "0.5-0.6",
+              "bin_lower": 0.5,
+              "bin_upper": 0.6,
+              "count": 5,
+              "mean_pred_prob": 0.5773445769029041,
+              "observed_freq": 0.8,
+              "abs_gap": 0.22265542309709596
+            },
+            {
+              "bin": "0.6-0.7",
+              "bin_lower": 0.6,
+              "bin_upper": 0.7,
+              "count": 4,
+              "mean_pred_prob": 0.6246111958384172,
+              "observed_freq": 0.75,
+              "abs_gap": 0.12538880416158282
+            },
+            {
+              "bin": "0.7-0.8",
+              "bin_lower": 0.7,
+              "bin_upper": 0.8,
+              "count": 6,
+              "mean_pred_prob": 0.7416514147874693,
+              "observed_freq": 0.8333333333333334,
+              "abs_gap": 0.09168191854586405
+            },
+            {
+              "bin": "0.8-0.9",
+              "bin_lower": 0.8,
+              "bin_upper": 0.9,
+              "count": 8,
+              "mean_pred_prob": 0.8423996680725321,
+              "observed_freq": 1.0,
+              "abs_gap": 0.15760033192746792
+            },
+            {
+              "bin": "0.9-1.0",
+              "bin_lower": 0.9,
+              "bin_upper": 1.0,
+              "count": 4,
+              "mean_pred_prob": 0.9216056774265505,
+              "observed_freq": 1.0,
+              "abs_gap": 0.07839432257344947
+            }
+          ]
+        }
+      }
+    },
+    "interpretation_note": "Interactive mode='auto' routing sanity check on held-out records using pipelines fit strictly on X_train (N=242), excluding any row missing core-11 fields rather than silently imputing them. Only a tiny minority lacks ca/thal (4/61 in test_61), so small differences vs standalone full_13 are sanity checks, not evidence of significant superiority."
+  },
   "split_brain_rf_vs_logreg": {
     "test_61": {
       "mean_abs_diff": 0.09877667795612922,
@@ -1259,6 +3128,8 @@
           "source_name": "processed.hungarian.data",
           "origin": "cached_local",
           "sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796",
+          "normalized_sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796",
+          "raw_sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796",
           "n_rows": 294,
           "n_raw_cols": 14,
           "columns": [
@@ -1338,7 +3209,18 @@
           "out_of_bounds_after_zero_clean": {
             "chol": 2
           },
-          "invalid_categorical_codes": {}
+          "invalid_categorical_codes": {},
+          "official_identity": {
+            "manifest_version": 1,
+            "cohort_key": "hungarian",
+            "center": "Hungarian Institute of Cardiology, Budapest",
+            "source": "https://archive.ics.uci.edu/dataset/45/heart+disease",
+            "doi": "10.24432/C52P4X",
+            "expected_n_rows": 294,
+            "expected_normalized_sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796",
+            "actual_normalized_sha256": "d1ad108f785768cd3d7e82dc522e6f5a61eea93cccfb3a46ee8076f73fc3d796",
+            "verified_official_identity": true
+          }
         },
         "n": 294,
         "n_pos": 106,
@@ -1386,6 +3268,7 @@
             "out_of_bounds_by_col": {
               "chol": 2
             },
+            "non_integer_by_col": {},
             "invalid_cat_by_col": {},
             "missing_by_col_after_zero_clean": {
               "age": 0,
@@ -1453,6 +3336,8 @@
           "source_name": "processed.switzerland.data",
           "origin": "cached_local",
           "sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314",
+          "normalized_sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314",
+          "raw_sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314",
           "n_rows": 123,
           "n_raw_cols": 14,
           "columns": [
@@ -1535,7 +3420,18 @@
           "out_of_bounds_after_zero_clean": {
             "oldpeak": 11
           },
-          "invalid_categorical_codes": {}
+          "invalid_categorical_codes": {},
+          "official_identity": {
+            "manifest_version": 1,
+            "cohort_key": "switzerland",
+            "center": "University Hospital, Zurich, Switzerland",
+            "source": "https://archive.ics.uci.edu/dataset/45/heart+disease",
+            "doi": "10.24432/C52P4X",
+            "expected_n_rows": 123,
+            "expected_normalized_sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314",
+            "actual_normalized_sha256": "834a405ccf5b66ab4056bb77794adc8df0b7125186454c0a1d002d33c6c3b314",
+            "verified_official_identity": true
+          }
         },
         "n": 123,
         "n_pos": 115,
@@ -1583,6 +3479,7 @@
             "out_of_bounds_by_col": {
               "oldpeak": 11
             },
+            "non_integer_by_col": {},
             "invalid_cat_by_col": {},
             "missing_by_col_after_zero_clean": {
               "age": 0,
@@ -1650,6 +3547,8 @@
           "source_name": "processed.va.data",
           "origin": "cached_local",
           "sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f",
+          "normalized_sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f",
+          "raw_sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f",
           "n_rows": 200,
           "n_raw_cols": 14,
           "columns": [
@@ -1732,7 +3631,18 @@
           "out_of_bounds_after_zero_clean": {
             "oldpeak": 1
           },
-          "invalid_categorical_codes": {}
+          "invalid_categorical_codes": {},
+          "official_identity": {
+            "manifest_version": 1,
+            "cohort_key": "va",
+            "center": "V.A. Medical Center, Long Beach, CA",
+            "source": "https://archive.ics.uci.edu/dataset/45/heart+disease",
+            "doi": "10.24432/C52P4X",
+            "expected_n_rows": 200,
+            "expected_normalized_sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f",
+            "actual_normalized_sha256": "e7c93d8d0d2acdadfa4c5e8de768e2191e7f618b952e29623f1f0d5949ff6b8f",
+            "verified_official_identity": true
+          }
         },
         "n": 200,
         "n_pos": 149,
@@ -1780,6 +3690,7 @@
             "out_of_bounds_by_col": {
               "oldpeak": 1
             },
+            "non_integer_by_col": {},
             "invalid_cat_by_col": {},
             "missing_by_col_after_zero_clean": {
               "age": 0,
@@ -1888,6 +3799,7 @@
               "chol": 2,
               "oldpeak": 12
             },
+            "non_integer_by_col": {},
             "invalid_cat_by_col": {},
             "missing_by_col_after_zero_clean": {
               "age": 0,
@@ -4103,6 +6015,13 @@
       "calibration_slope": 1.5066459787386117,
       "logistic_intercept": -0.6638843682047437,
       "citl_alpha_given_slope_1": -0.4353924637716843,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 0.0013640705975412374,
       "uncalibrated": {
@@ -4135,6 +6054,13 @@
       "calibration_slope": 2.507194293848132,
       "logistic_intercept": -0.008304640703064296,
       "citl_alpha_given_slope_1": -0.06533399033982082,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 0.0013640705975412374,
       "uncalibrated": {
@@ -4167,6 +6093,13 @@
       "calibration_slope": 1.3889881955413559,
       "logistic_intercept": -0.24756361232589674,
       "citl_alpha_given_slope_1": -0.31486614631213455,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": -0.4073357468290648,
       "uncalibrated": {
@@ -4199,6 +6132,13 @@
       "calibration_slope": 1.2702336763090618,
       "logistic_intercept": 0.024963165899886355,
       "citl_alpha_given_slope_1": 0.17176878586269598,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 1.074522875275454,
       "uncalibrated": {
@@ -4231,6 +6171,13 @@
       "calibration_slope": 0.9885887255690287,
       "logistic_intercept": 2.4978259469762416,
       "citl_alpha_given_slope_1": 2.5009234876493878,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 2.8311577085722313,
       "uncalibrated": {
@@ -4263,7 +6210,14 @@
       "calibration_slope": null,
       "logistic_intercept": null,
       "citl_alpha_given_slope_1": null,
+      "n_clipped_extreme_probs": 0,
       "undefined_reason": "Empty cohort (n == 0).",
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": null,
       "uncalibrated": null,
@@ -4281,6 +6235,13 @@
       "calibration_slope": 0.8281332049853688,
       "logistic_intercept": 0.7517078672275024,
       "citl_alpha_given_slope_1": 0.726922622576569,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 1.2377877951099505,
       "uncalibrated": {
@@ -4313,6 +6274,13 @@
       "calibration_slope": 1.0271963456896942,
       "logistic_intercept": 0.22997131915050778,
       "citl_alpha_given_slope_1": 0.2647810770440479,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 1.8520660754590461,
       "uncalibrated": {
@@ -4345,6 +6313,13 @@
       "calibration_slope": 1.296423043814273,
       "logistic_intercept": 0.5030537707327355,
       "citl_alpha_given_slope_1": 0.4487671325608085,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 0.5697817908991104,
       "uncalibrated": {
@@ -4377,6 +6352,13 @@
       "calibration_slope": 1.2021490960285839,
       "logistic_intercept": 0.044127631274020224,
       "citl_alpha_given_slope_1": 0.20464235187851762,
+      "n_clipped_extreme_probs": 0,
+      "evaluation_type": "in_sample_descriptive",
+      "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+      "evaluation_subset": "same_cohort_in_sample",
+      "is_independent_out_of_sample_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
       "train_prevalence": 0.45867768595041325,
       "delta_logit_prior_odds": 1.3505397548413338,
       "uncalibrated": {
@@ -4401,12 +6383,231 @@
       "residual_citl_after_prior_shift": -1.1458974029628162
     }
   },
+  "calibration_diagnostics_cross_fitted": {
+    "test_61_full_13": {
+      "n": 61,
+      "n_pos": 28,
+      "n_neg": 33,
+      "observed_prevalence": 0.45901639344262296,
+      "train_prevalence": 0.45867768595041325,
+      "evaluation_type": "within_center_cross_fitted",
+      "parameter_estimation_source": "target_center_training_folds_only",
+      "evaluation_subset": "target_center_held_out_folds",
+      "is_independent_new_center_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Stratified within-center cross-fitting holds the Cleveland base model fixed and estimates prior-odds / CITL shifts strictly on each fold's calibration subset before evaluating on the held-out subset. Still NOT independent validation on a brand-new unseen center, and NEVER exported to model.json.",
+      "n_folds": 5,
+      "delta_logit_prior_odds_mean": 0.0012976110608459684,
+      "delta_logit_prior_odds_std": 0.036781920614427636,
+      "citl_alpha_mean": -0.43548423727285257,
+      "citl_alpha_std": 0.09861334794646079,
+      "uncalibrated": {
+        "mean_pred_prob": 0.5044554833659123,
+        "brier": 0.0797434422945341,
+        "ece_10bin": 0.08250600904893637,
+        "log_loss": 0.25952434189963597
+      },
+      "prior_odds_cross_fitted": {
+        "mean_pred_prob": 0.504736859508437,
+        "brier": 0.080521639046589,
+        "ece_10bin": 0.08057312200485199,
+        "log_loss": 0.26104215751637444
+      },
+      "citl_cross_fitted": {
+        "mean_pred_prob": 0.4589542223032145,
+        "brier": 0.07769428278057204,
+        "ece_10bin": 0.07007788319776913,
+        "log_loss": 0.25418599581398876
+      }
+    },
+    "test_61_non_invasive_11": {
+      "n": 61,
+      "n_pos": 28,
+      "n_neg": 33,
+      "observed_prevalence": 0.45901639344262296,
+      "train_prevalence": 0.45867768595041325,
+      "evaluation_type": "within_center_cross_fitted",
+      "parameter_estimation_source": "target_center_training_folds_only",
+      "evaluation_subset": "target_center_held_out_folds",
+      "is_independent_new_center_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Stratified within-center cross-fitting holds the Cleveland base model fixed and estimates prior-odds / CITL shifts strictly on each fold's calibration subset before evaluating on the held-out subset. Still NOT independent validation on a brand-new unseen center, and NEVER exported to model.json.",
+      "n_folds": 5,
+      "delta_logit_prior_odds_mean": 0.0012976110608459684,
+      "delta_logit_prior_odds_std": 0.036781920614427636,
+      "citl_alpha_mean": -0.06776007421819434,
+      "citl_alpha_std": 0.06359826238470631,
+      "uncalibrated": {
+        "mean_pred_prob": 0.4701014818914694,
+        "brier": 0.10364132403266373,
+        "ece_10bin": 0.163249508192703,
+        "log_loss": 0.3548479836544334
+      },
+      "prior_odds_cross_fitted": {
+        "mean_pred_prob": 0.4699993290797672,
+        "brier": 0.1039818536139514,
+        "ece_10bin": 0.16342288209601588,
+        "log_loss": 0.3558824224091826
+      },
+      "citl_cross_fitted": {
+        "mean_pred_prob": 0.4570500704266534,
+        "brier": 0.10524527669868824,
+        "ece_10bin": 0.16648205132767432,
+        "log_loss": 0.35758041084872577
+      }
+    },
+    "hungarian_cleaned": {
+      "n": 294,
+      "n_pos": 106,
+      "n_neg": 188,
+      "observed_prevalence": 0.36054421768707484,
+      "train_prevalence": 0.45867768595041325,
+      "evaluation_type": "within_center_cross_fitted",
+      "parameter_estimation_source": "target_center_training_folds_only",
+      "evaluation_subset": "target_center_held_out_folds",
+      "is_independent_new_center_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Stratified within-center cross-fitting holds the Cleveland base model fixed and estimates prior-odds / CITL shifts strictly on each fold's calibration subset before evaluating on the held-out subset. Still NOT independent validation on a brand-new unseen center, and NEVER exported to model.json.",
+      "n_folds": 5,
+      "delta_logit_prior_odds_mean": -0.40734162433399,
+      "delta_logit_prior_odds_std": 0.007202567861985833,
+      "citl_alpha_mean": -0.3147042366350389,
+      "citl_alpha_std": 0.02366726085075112,
+      "uncalibrated": {
+        "mean_pred_prob": 0.40997849918783164,
+        "brier": 0.1258987672261935,
+        "ece_10bin": 0.07933109181037051,
+        "log_loss": 0.4073626524035583
+      },
+      "prior_odds_cross_fitted": {
+        "mean_pred_prob": 0.34658253527986305,
+        "brier": 0.12338573237892723,
+        "ece_10bin": 0.05582601296497584,
+        "log_loss": 0.4003386016225389
+      },
+      "citl_cross_fitted": {
+        "mean_pred_prob": 0.36070914197914516,
+        "brier": 0.12316985620349351,
+        "ece_10bin": 0.05753374070837505,
+        "log_loss": 0.4000344650946142
+      }
+    },
+    "switzerland_cleaned": {
+      "n": 123,
+      "n_pos": 115,
+      "n_neg": 8,
+      "observed_prevalence": 0.9349593495934959,
+      "train_prevalence": 0.45867768595041325,
+      "evaluation_type": "within_center_cross_fitted",
+      "parameter_estimation_source": "target_center_training_folds_only",
+      "evaluation_subset": "target_center_held_out_folds",
+      "is_independent_new_center_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Stratified within-center cross-fitting holds the Cleveland base model fixed and estimates prior-odds / CITL shifts strictly on each fold's calibration subset before evaluating on the held-out subset. Still NOT independent validation on a brand-new unseen center, and NEVER exported to model.json.",
+      "n_folds": 5,
+      "delta_logit_prior_odds_mean": 2.8340359577789003,
+      "delta_logit_prior_odds_std": 0.07551810181598491,
+      "citl_alpha_mean": 2.501776458435585,
+      "citl_alpha_std": 0.11648385600059928,
+      "uncalibrated": {
+        "mean_pred_prob": 0.6315841560197112,
+        "brier": 0.17075729833125025,
+        "ece_10bin": 0.3043806135400942,
+        "log_loss": 0.513057843749847
+      },
+      "prior_odds_cross_fitted": {
+        "mean_pred_prob": 0.9511344491220524,
+        "brier": 0.054741687291725016,
+        "ece_10bin": 0.033323818488530374,
+        "log_loss": 0.21151136424340083
+      },
+      "citl_cross_fitted": {
+        "mean_pred_prob": 0.9338292114900197,
+        "brier": 0.05482451537069441,
+        "ece_10bin": 0.0402727048882095,
+        "log_loss": 0.2105246550938511
+      }
+    },
+    "va_cleaned": {
+      "n": 200,
+      "n_pos": 149,
+      "n_neg": 51,
+      "observed_prevalence": 0.745,
+      "train_prevalence": 0.45867768595041325,
+      "evaluation_type": "within_center_cross_fitted",
+      "parameter_estimation_source": "target_center_training_folds_only",
+      "evaluation_subset": "target_center_held_out_folds",
+      "is_independent_new_center_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Stratified within-center cross-fitting holds the Cleveland base model fixed and estimates prior-odds / CITL shifts strictly on each fold's calibration subset before evaluating on the held-out subset. Still NOT independent validation on a brand-new unseen center, and NEVER exported to model.json.",
+      "n_folds": 5,
+      "delta_logit_prior_odds_mean": 1.2378307207482169,
+      "delta_logit_prior_odds_std": 0.013224344904355156,
+      "citl_alpha_mean": 0.7266883723930735,
+      "citl_alpha_std": 0.045695570061466115,
+      "uncalibrated": {
+        "mean_pred_prob": 0.6206511862368775,
+        "brier": 0.18363589957048262,
+        "ece_10bin": 0.12434881376312253,
+        "log_loss": 0.5445964409782157
+      },
+      "prior_odds_cross_fitted": {
+        "mean_pred_prob": 0.8170146256299973,
+        "brier": 0.1679705462732588,
+        "ece_10bin": 0.0720146256299973,
+        "log_loss": 0.5199372670182407
+      },
+      "citl_cross_fitted": {
+        "mean_pred_prob": 0.7445532081936602,
+        "brier": 0.1638520573628282,
+        "ece_10bin": 0.06394299281481224,
+        "log_loss": 0.5021681890188354
+      }
+    },
+    "pooled_external_cleaned": {
+      "n": 617,
+      "n_pos": 370,
+      "n_neg": 247,
+      "observed_prevalence": 0.5996758508914101,
+      "train_prevalence": 0.45867768595041325,
+      "evaluation_type": "within_center_cross_fitted",
+      "parameter_estimation_source": "target_center_training_folds_only",
+      "evaluation_subset": "target_center_held_out_folds",
+      "is_independent_new_center_validation": false,
+      "exported_to_app_model": false,
+      "methodology_note": "Stratified within-center cross-fitting holds the Cleveland base model fixed and estimates prior-odds / CITL shifts strictly on each fold's calibration subset before evaluating on the held-out subset. Still NOT independent validation on a brand-new unseen center, and NEVER exported to model.json.",
+      "n_folds": 5,
+      "delta_logit_prior_odds_mean": 0.569784866300961,
+      "delta_logit_prior_odds_std": 0.0024805012414350256,
+      "citl_alpha_mean": 0.4487833253657813,
+      "citl_alpha_std": 0.014069432816346263,
+      "uncalibrated": {
+        "mean_pred_prob": 0.5224453277131645,
+        "brier": 0.15355683172340548,
+        "ece_10bin": 0.09143220482313223,
+        "log_loss": 0.47291737890359886
+      },
+      "prior_odds_cross_fitted": {
+        "mean_pred_prob": 0.6199842755174261,
+        "brier": 0.14686174987933592,
+        "ece_10bin": 0.05064955162001202,
+        "log_loss": 0.4569208854296322
+      },
+      "citl_cross_fitted": {
+        "mean_pred_prob": 0.5996805802418739,
+        "brier": 0.14635428829817423,
+        "ece_10bin": 0.058827082920913126,
+        "log_loss": 0.4558264752414146
+      }
+    }
+  },
   "threshold_dca_analysis": {
     "test_61_full_13": {
       "n": 61,
       "n_pos": 28,
       "n_neg": 33,
       "prevalence": 0.45901639344262296,
+      "single_class": false,
       "cutoffs": [
         {
           "threshold": 0.2,
@@ -4611,6 +6812,7 @@
       "n_pos": 28,
       "n_neg": 33,
       "prevalence": 0.45901639344262296,
+      "single_class": false,
       "cutoffs": [
         {
           "threshold": 0.2,
@@ -4815,6 +7017,7 @@
       "n_pos": 106,
       "n_neg": 188,
       "prevalence": 0.36054421768707484,
+      "single_class": false,
       "cutoffs": [
         {
           "threshold": 0.2,
@@ -5019,6 +7222,7 @@
       "n_pos": 115,
       "n_neg": 8,
       "prevalence": 0.9349593495934959,
+      "single_class": false,
       "cutoffs": [
         {
           "threshold": 0.2,
@@ -5223,6 +7427,7 @@
       "n_pos": 149,
       "n_neg": 51,
       "prevalence": 0.745,
+      "single_class": false,
       "cutoffs": [
         {
           "threshold": 0.2,
@@ -5440,6 +7645,7 @@
           "va"
         ],
         "n_train": 617,
+        "zero_overlap_verified": true,
         "train_prevalence": 0.5996758508914101,
         "selected_c": 0.1,
         "evaluation": {
@@ -5639,6 +7845,13 @@
           "calibration_slope": 1.250335076656328,
           "logistic_intercept": -0.6540966471515676,
           "citl_alpha_given_slope_1": -0.5476846390581058,
+          "n_clipped_extreme_probs": 0,
+          "evaluation_type": "in_sample_descriptive",
+          "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+          "evaluation_subset": "same_cohort_in_sample",
+          "is_independent_out_of_sample_validation": false,
+          "exported_to_app_model": false,
+          "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
           "train_prevalence": 0.5996758508914101,
           "delta_logit_prior_odds": -0.5695071637037997,
           "uncalibrated": {
@@ -5671,6 +7884,7 @@
           "va"
         ],
         "n_train": 626,
+        "zero_overlap_verified": true,
         "train_prevalence": 0.6437699680511182,
         "selected_c": 0.1,
         "evaluation": {
@@ -5870,6 +8084,13 @@
           "calibration_slope": 1.3014941732896337,
           "logistic_intercept": -1.3698305770423875,
           "citl_alpha_given_slope_1": -1.1504452243299188,
+          "n_clipped_extreme_probs": 0,
+          "evaluation_type": "in_sample_descriptive",
+          "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+          "evaluation_subset": "same_cohort_in_sample",
+          "is_independent_out_of_sample_validation": false,
+          "exported_to_app_model": false,
+          "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
           "train_prevalence": 0.6437699680511182,
           "delta_logit_prior_odds": -1.1647676592044462,
           "uncalibrated": {
@@ -5902,6 +8123,7 @@
           "va"
         ],
         "n_train": 797,
+        "zero_overlap_verified": true,
         "train_prevalence": 0.49435382685069007,
         "selected_c": 0.1,
         "evaluation": {
@@ -6101,6 +8323,13 @@
           "calibration_slope": 0.8584242800073265,
           "logistic_intercept": 2.697507344730704,
           "citl_alpha_given_slope_1": 2.7852403848097746,
+          "n_clipped_extreme_probs": 0,
+          "evaluation_type": "in_sample_descriptive",
+          "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+          "evaluation_subset": "same_cohort_in_sample",
+          "is_independent_out_of_sample_validation": false,
+          "exported_to_app_model": false,
+          "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
           "train_prevalence": 0.49435382685069007,
           "delta_logit_prior_odds": 2.688076239332163,
           "uncalibrated": {
@@ -6133,6 +8362,7 @@
           "switzerland"
         ],
         "n_train": 720,
+        "zero_overlap_verified": true,
         "train_prevalence": 0.5,
         "selected_c": 0.1,
         "evaluation": {
@@ -6332,6 +8562,13 @@
           "calibration_slope": 0.7257438982714681,
           "logistic_intercept": 0.3676607292960953,
           "citl_alpha_given_slope_1": 0.18470347249169708,
+          "n_clipped_extreme_probs": 0,
+          "evaluation_type": "in_sample_descriptive",
+          "parameter_estimation_source": "same_cohort_target_labels_in_sample",
+          "evaluation_subset": "same_cohort_in_sample",
+          "is_independent_out_of_sample_validation": false,
+          "exported_to_app_model": false,
+          "methodology_note": "Descriptive in-sample analysis only: prior-odds and CITL parameters use this same cohort's outcome labels. Reduced ECE (e.g. Switzerland 0.3044 -> 0.0286) is NOT independent validation and invariant ROC-AUC does not prove a causal explanation of between-center calibration shift.",
           "train_prevalence": 0.5,
           "delta_logit_prior_odds": 1.0721206732211332,
           "uncalibrated": {
@@ -6360,9 +8597,12 @@
     "summary_across_4_centers": {
       "mean_roc_auc": 0.8140660341537784,
       "std_roc_auc": 0.06686003218122863,
+      "min_roc_auc": 0.7445652173913043,
+      "max_roc_auc": 0.8924126856684063,
       "mean_brier": 0.17083346842211403,
       "mean_ece_10bin": 0.17267745125329714,
-      "heterogeneity_note": "Held-out centers span prevalence 36.1% (Hungarian) to 93.5% (Switzerland); cross-center averages summarize dispersion rather than a homogeneous population."
+      "switzerland_n_neg": 8,
+      "heterogeneity_note": "Held-out centers span wide baseline prevalence and small minority counts (e.g. Switzerland has only 8 negative patients); cross-center averages summarize dispersion rather than a homogeneous population."
     }
   },
   "imputation_sensitivity": {
@@ -6437,6 +8677,7 @@
         "simple_with_missing_indicator": {
           "method": "Simple Median/Mode + Missingness Indicator",
           "n_folds_total": 50,
+          "n_convergence_warnings": 0,
           "param_grid": {
             "model__C": [
               0.01,
@@ -6837,6 +9078,7 @@
       "spline_logreg": {
         "method": "SplineTransformer(n_knots=4, degree=2) + LogisticRegression(L2)",
         "n_folds_total": 50,
+        "n_convergence_warnings": 0,
         "param_grid": {
           "model__C": [
             0.01,
@@ -6903,6 +9145,7 @@
       "elasticnet_logreg": {
         "method": "LogisticRegression(penalty='elasticnet', solver='saga')",
         "n_folds_total": 50,
+        "n_convergence_warnings": 0,
         "param_grid": {
           "model__C": [
             0.1,
@@ -7039,6 +9282,7 @@
       "spline_logreg": {
         "method": "SplineTransformer(n_knots=4, degree=2) + LogisticRegression(L2)",
         "n_folds_total": 50,
+        "n_convergence_warnings": 0,
         "param_grid": {
           "model__C": [
             0.01,
@@ -7106,6 +9350,7 @@
       "elasticnet_logreg": {
         "method": "LogisticRegression(penalty='elasticnet', solver='saga')",
         "n_folds_total": 50,
+        "n_convergence_warnings": 0,
         "param_grid": {
           "model__C": [
             0.1,
@@ -7174,5 +9419,6 @@
         }
       }
     }
-  }
+  },
+  "content_sha256": "7ce1e863a58bba34848f00ec5d1689d456d05c5348cf18be09aecd8255f744b1"
 }

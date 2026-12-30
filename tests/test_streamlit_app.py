@@ -496,7 +496,7 @@ def test_web_what_if_sensitivity_parity_disabled_mask_and_reset() -> None:
     ni_cb = at.checkbox(key="whatif_mask_invasive")
     assert ni_cb.disabled is True
     assert ni_cb.value is True
-    assert any("Already evaluating" in c.value for c in at.caption)
+    assert any("Locked on" in c.value and "non_invasive_11" in c.value for c in at.caption)
 
     # Persian What-If non-causal framing check
     at.radio(key="lang").set_value("fa").run()
@@ -528,3 +528,183 @@ def test_web_handles_validation_error_gracefully_and_clears_stale_cache(
     assert at.session_state["last_prediction_z"] is None
     assert at.session_state["last_whatif_probability"] is None
     assert any("نامعتبر بودن" in e.value and e.icon == ":material/error:" for e in at.error)
+
+
+def test_web_what_if_override_contract_and_same_preset_reset() -> None:
+    """Only changed What-If sliders stay overridden; same-preset reclick resets What-If."""
+    engine = load_default_engine()
+    low_in = CLINICAL_PRESETS["low_risk"]["inputs"]
+
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+
+    # Scenario A: Low-risk -> What-If trestbps=140 -> baseline chol=300
+    at.button(key="preset_low_risk").click().run()
+    assert not at.exception
+    at.slider(key="whatif_trestbps").set_value(140).run()
+    assert not at.exception
+
+    at.number_input(key="input_chol").set_value(300).run()
+    assert not at.exception
+
+    expected_base = engine.predict({**low_in, "chol": 300}, mode="auto")
+    expected_sim = engine.predict({**low_in, "trestbps": 140, "chol": 300}, mode="auto")
+    assert at.session_state["profile_state"]["trestbps"] == 118
+    assert at.session_state["profile_state"]["chol"] == 300
+    assert at.slider(key="whatif_trestbps").value == 140
+    assert at.slider(key="whatif_chol").value == 300
+    assert at.session_state["last_prediction_probability"] == pytest.approx(
+        expected_base.probability, abs=1e-12
+    )
+    assert at.session_state["last_whatif_probability"] == pytest.approx(
+        expected_sim.probability, abs=1e-12
+    )
+
+    # Scenario B: Re-clicking the SAME preset must reset What-If back to 195
+    at.button(key="preset_low_risk").click().run()
+    assert not at.exception
+    at.slider(key="whatif_chol").set_value(220).run()
+    assert at.slider(key="whatif_chol").value == 220
+
+    at.button(key="preset_low_risk").click().run()
+    assert not at.exception
+    expected_low = engine.predict(low_in, mode="auto")
+    assert at.slider(key="whatif_chol").value == 195
+    assert at.session_state["last_whatif_probability"] == pytest.approx(
+        expected_low.probability, abs=1e-12
+    )
+
+    # Scenario C: Slider edited -> ca=unknown -> ca=0 restores full_13 unless manually masked
+    at.slider(key="whatif_trestbps").set_value(140).run()
+    at.selectbox(key="input_ca").set_value("unknown").run()
+    assert at.checkbox(key="whatif_mask_invasive").value is True
+    at.selectbox(key="input_ca").set_value(0).run()
+    assert not at.exception
+    assert at.checkbox(key="whatif_mask_invasive").value is False
+    expected_after_rt = engine.predict({**low_in, "trestbps": 140}, mode="auto")
+    assert at.session_state["last_whatif_probability"] == pytest.approx(
+        expected_after_rt.probability, abs=1e-12
+    )
+
+    at.checkbox(key="whatif_mask_invasive").set_value(True).run()
+    at.selectbox(key="input_ca").set_value("unknown").run()
+    at.selectbox(key="input_ca").set_value(0).run()
+    assert at.checkbox(key="whatif_mask_invasive").value is True
+
+
+def test_web_what_if_multi_override_isolation_fa_pp_and_mode_diff_note() -> None:
+    """Multi-overrides, clearing one override, language invariance, RTL pp & session isolation."""
+    engine = load_default_engine()
+    hi_in = CLINICAL_PRESETS["high_risk_full"]["inputs"]
+
+    at1 = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    at1.button(key="preset_high_risk_full").click().run()
+    at1.slider(key="whatif_trestbps").set_value(120).run()
+    at1.slider(key="whatif_chol").set_value(200).run()
+    assert at1.session_state["whatif_overrides"] == {"trestbps": 120, "chol": 200}
+
+    # Moving trestbps back to baseline 155 clears ONLY trestbps override
+    at1.slider(key="whatif_trestbps").set_value(155).run()
+    assert at1.session_state["whatif_overrides"] == {"chol": 200}
+
+    # Switch to Persian + manual mask -> shows 'واحد درصد', negative delta & mode switch note
+    at1.checkbox(key="whatif_mask_invasive").set_value(True).run()
+    at1.radio(key="lang").set_value("fa").run()
+    assert not at1.exception
+    expected_sim = engine.predict({**hi_in, "chol": 200, "ca": None, "thal": None}, mode="non_invasive_11")
+    assert at1.session_state["last_whatif_probability"] == pytest.approx(expected_sim.probability, abs=1e-12)
+    assert at1.session_state["last_whatif_mode"] == "non_invasive_11"
+    captions_fa = "\n".join(c.value for c in at1.caption)
+    assert "متفاوت است" in captions_fa
+    deltas = [m.delta for m in at1.metric if m.delta]
+    assert any("واحد درصد" in d for d in deltas)
+
+    # Second independent AppTest session must start completely fresh with zero leaks
+    at2 = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at2.exception
+    assert at2.session_state["profile_origin"] == "fresh"
+    assert at2.session_state["whatif_overrides"] == {}
+    assert at2.session_state["last_prediction_probability"] is None
+
+
+def test_web_handles_minimal_ap_only_and_corrupt_model_json_gracefully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AP-only without pr_auc renders cleanly; minimal & corrupt model.json never leak stale results."""
+    import copy
+
+    base = json.loads((ROOT / "mobile_export" / "model.json").read_text(encoding="utf-8"))
+
+    # 1. AP standard alone (pr_auc removed) must NOT crash eager dict lookup
+    ap_only = copy.deepcopy(base)
+    for m in ap_only["models"].values():
+        for sec in ("cv_10x5_repeated", "cv_10x5_nested", "test_61"):
+            m["metadata"][sec].pop("pr_auc", None)
+    ap_path = tmp_path / "ap_only.json"
+    ap_path.write_text(json.dumps(ap_only), encoding="utf-8")
+    monkeypatch.setenv("HEART_RISK_MODEL_PATH", str(ap_path))
+
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+    at.button(key="preset_low_risk").click().run()
+    assert not at.exception
+    assert at.session_state["last_prediction_probability"] is not None
+
+    # 2. Minimal spec without optional metadata renders Card cleanly without traceback
+    minimal = copy.deepcopy(base)
+    minimal.pop("metadata", None)
+    minimal.pop("positive_class", None)
+    minimal.pop("positive_class_label", None)
+    for m in minimal["models"].values():
+        m.pop("metadata", None)
+    min_path = tmp_path / "minimal.json"
+    min_path.write_text(json.dumps(minimal), encoding="utf-8")
+    monkeypatch.setenv("HEART_RISK_MODEL_PATH", str(min_path))
+    at.radio(key="lang").set_value("fa").run()
+    assert not at.exception
+    assert any("حداقلی" in i.value for i in at.info)
+
+    # 3. Corrupt model.json clears cached probability and shows clean localized error without traceback
+    bad = copy.deepcopy(base)
+    bad["schema_version"] = 2.0
+    bad_path = tmp_path / "corrupt.json"
+    bad_path.write_text(json.dumps(bad), encoding="utf-8")
+    monkeypatch.setenv("HEART_RISK_MODEL_PATH", str(bad_path))
+    at.radio(key="lang").set_value("en").run()
+    assert not at.exception
+    assert at.session_state["last_prediction_probability"] is None
+    assert at.session_state["last_whatif_probability"] is None
+    assert any("Unable to load or verify" in e.value for e in at.error)
+
+
+def test_language_toggle_rehydrates_bilingual_widgets_and_tolerates_display_labels() -> None:
+    """Browser regression: switching EN<->FA before or after loading presets must never crash or leave stale strings."""
+    import app as web_app
+
+    assert web_app._canonical_val("ca", "Not tested / Unknown") is None
+    assert web_app._canonical_val("ca", "آزمایش نشده / نامشخص") is None
+    assert web_app._canonical_val("thal", "Reversible defect") == 7
+    assert web_app._canonical_val("sex", "زن") == 0
+    assert web_app._canonical_mode(web_app.TEXT["en"]["mode_full"]) == "full_13"
+    assert web_app._canonical_mode(web_app.TEXT["fa"]["mode_ni"]) == "non_invasive_11"
+
+    # Case A: Fresh start -> switch EN -> FA -> load low_risk preset (exact live-browser repro!)
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+    at.radio(key="lang").set_value("fa").run()
+    assert not at.exception
+    assert at.session_state["input_ca"] == "unknown"
+    assert at.session_state["mode_choice"] == "full_13"
+    at.button(key="preset_low_risk").click().run()
+    assert not at.exception
+    p_fa = at.session_state["last_prediction_probability"]
+    assert p_fa is not None and at.metric[0].value == "0.6%"
+
+    # Case B: Loaded preset -> EN <-> FA round-trip keeps probability & mode_choice exact
+    at.radio(key="lang").set_value("en").run()
+    assert not at.exception
+    assert math.isclose(at.session_state["last_prediction_probability"], p_fa, abs_tol=1e-12)
+    assert at.session_state["mode_choice"] == "full_13"
+    at.radio(key="lang").set_value("fa").run()
+    assert not at.exception
+    assert math.isclose(at.session_state["last_prediction_probability"], p_fa, abs_tol=1e-12)
